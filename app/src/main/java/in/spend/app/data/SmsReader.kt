@@ -12,6 +12,18 @@ object SmsReader {
     fun hasPermission(ctx: Context) =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
 
+    /** The original text and time of an imported SMS ("sms:<id>"), or null if it's gone or access is off. */
+    fun fetch(ctx: Context, source: String): Pair<String, Long>? {
+        if (!hasPermission(ctx) || !source.startsWith("sms:")) return null
+        return try {
+            ctx.contentResolver.query(
+                Uri.parse("content://sms"), arrayOf("body", "date"), "_id = ?", arrayOf(source.removePrefix("sms:")), null,
+            )?.use { c -> if (c.moveToFirst()) (c.getString(0) ?: "") to c.getLong(1) else null }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /**
      * Debit transactions from bank/UPI SMS since the start of last month that are not
      * already imported or skipped. Runs on a background thread.

@@ -3,6 +3,9 @@ package `in`.spend.app.ui
 import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -70,6 +74,7 @@ import `in`.spend.app.data.Expense
 import `in`.spend.app.data.PAY_MODES
 import `in`.spend.app.data.SpendState
 import `in`.spend.app.data.Store
+import `in`.spend.app.data.SmsReader
 import `in`.spend.app.data.Tone
 import `in`.spend.app.data.buildTips
 import `in`.spend.app.data.byCategory
@@ -82,6 +87,9 @@ import `in`.spend.app.data.total
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -231,8 +239,10 @@ private fun LazyListScope.expenseRows(
 
 @Composable
 private fun ExpenseRow(e: Expense, showDate: Boolean, onEdit: (Expense) -> Unit, onDelete: (Expense) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    if (open) ExpenseDetail(e, onDismiss = { open = false }, onEdit = { open = false; onEdit(e) })
     Column {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clickable { open = true }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(categoryColor(e.category))),
                 contentAlignment = Alignment.Center,
@@ -469,5 +479,66 @@ fun SettingsScreen(state: SpendState, store: Store, smsAllowed: Boolean, smsFoun
             Text("Privacy", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 28.dp))
             Text("Your expenses are stored only on this phone, inside the app. The app has no internet access, so SMS contents never leave the phone. Uninstalling the app deletes them, so export a CSV first if you want a copy.", color = Muted, fontSize = 14.sp)
         }
+    }
+}
+
+/* ------------------------------ Detail ------------------------------ */
+
+private val fullFmt = DateTimeFormatter.ofPattern("EEE, d MMM yyyy 'at' h:mm a", Locale.ENGLISH)
+private val dateOnlyFmt = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
+
+/** Tap an entry: amount, payee, date and time, and the original SMS for imported ones. */
+@Composable
+private fun ExpenseDetail(e: Expense, onDismiss: () -> Unit, onEdit: () -> Unit) {
+    val ctx = LocalContext.current
+    val src = e.source
+    var sms by remember(e.id) { mutableStateOf<Pair<String, Long>?>(null) }
+    var loaded by remember(e.id) { mutableStateOf(src == null) }
+    LaunchedEffect(e.id) {
+        if (src != null) {
+            sms = withContext(Dispatchers.IO) { SmsReader.fetch(ctx, src) }
+            loaded = true
+        }
+    }
+    val found = sms
+    val whenMillis = found?.second ?: e.createdAt.takeIf { src == null && it > 0 }
+    val whenText = whenMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(fullFmt) } ?: e.date.format(dateOnlyFmt)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = { TextButton(onClick = onEdit) { Text("Edit") } },
+        title = { Text(inr(e.amount), fontWeight = FontWeight.ExtraBold) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                DetailLine("When", whenText)
+                if (e.note.isNotBlank()) DetailLine(if (src != null) "Paid to" else "Note", e.note)
+                DetailLine("Category", if (e.counts()) e.category else e.category + " (not counted)")
+                DetailLine("Paid by", e.mode)
+                if (src != null) {
+                    Text("Original SMS", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+                    when {
+                        !loaded -> Text("Loading…", color = Muted)
+                        found != null -> Text(
+                            found.first, fontSize = 15.sp,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp),
+                        )
+                        !SmsReader.hasPermission(ctx) -> Text("Allow SMS access in Settings to see the original message.", color = Muted)
+                        else -> Text("This SMS is no longer on your phone.", color = Muted)
+                    }
+                } else {
+                    Text("Added by hand", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Row(Modifier.padding(vertical = 4.dp)) {
+        Text(label, color = Muted, fontSize = 14.sp, modifier = Modifier.width(80.dp))
+        Text(value, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
