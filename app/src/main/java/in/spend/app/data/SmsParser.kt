@@ -100,7 +100,7 @@ object SmsParser {
             else -> guessCategory("$merchant $text")
         }
         val card = if (isCredit) bankOf(address!!) + (cardDigits.find(text)?.groupValues?.get(1)?.let { " ••$it" } ?: " card") else null
-        return SmsTxn("sms:$id", amt, merchant, date, millis, mode, cat, body, card = card, autopay = isAutopay(text), ref = refOf(text), sender = address.uppercase().split('-').filter { s -> s.count { it.isLetter() } >= 3 }.maxByOrNull { it.length } ?: address)
+        return SmsTxn("sms:$id", amt, merchant, date, millis, mode, cat, body, card = card, autopay = isAutopay(text), ref = refOf(text), sender = address!!.uppercase().split('-').filter { s -> s.count { it.isLetter() } >= 3 }.maxByOrNull { it.length } ?: address)
     }
 
     fun merchantOf(text: String): String {
