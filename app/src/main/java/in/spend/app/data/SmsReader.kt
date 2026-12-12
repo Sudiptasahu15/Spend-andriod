@@ -53,6 +53,10 @@ object SmsReader {
         val dropExisting: Set<String> = emptySet(),
         /** Added entries whose message is an auto-debit. */
         val autopay: Set<String> = emptySet(),
+        /** Added entries whose message turned out not to be a spend (ad, advance notice): remove them. */
+        val invalid: Set<String> = emptySet(),
+        /** Messages wrongly skipped as duplicates of an invalid entry: offer them again. */
+        val unskip: Set<String> = emptySet(),
     )
 
     /** Reads bank/UPI/card SMS since the start of last month. Runs on a background thread. */
@@ -65,6 +69,8 @@ object SmsReader {
         val existing = mutableListOf<SmsTxn>()
         val fresh = mutableListOf<SmsTxn>()
         val autopay = mutableSetOf<String>()
+        val invalid = mutableSetOf<String>()
+        val skippedParsed = mutableListOf<SmsTxn>()
         try {
             ctx.contentResolver.query(
                 Uri.parse("content://sms/inbox"), arrayOf("_id", "address", "body", "date"),
@@ -77,12 +83,16 @@ object SmsReader {
                     n++
                     val id = c.getLong(iId).toString()
                     val src = "sms:$id"
-                    if (src in state.skippedSms) continue
                     val body = c.getString(iBody) ?: continue
+                    if (src in state.skippedSms) {
+                        SmsParser.parse(id, c.getString(iAd), body, c.getLong(iDate))?.let { skippedParsed += it }
+                        continue
+                    }
                     if (src in imported) {
+                        val t = SmsParser.parse(id, c.getString(iAd), body, c.getLong(iDate))
+                        if (t == null) { invalid += src; continue }
                         if (src in notAuto && SmsParser.isAutopay(body)) autopay += src
-                        // Parse without the spend filters' verdict mattering: we only need amount/ref/time to spot duplicates.
-                        SmsParser.parse(id, c.getString(iAd), body, c.getLong(iDate))?.let { existing += it }
+                        existing += t
                         continue
                     }
                     SmsParser.parse(id, c.getString(iAd), body, c.getLong(iDate))
@@ -91,6 +101,12 @@ object SmsReader {
             }
         } catch (e: Exception) {
             return Scan()
+        }
+        // A real payment may have been hidden as a "duplicate" of an entry that is now known to be invalid.
+        val unskip = mutableSetOf<String>()
+        for (e in state.expenses.filter { it.source in invalid }) {
+            skippedParsed.filter { it.amount == e.amount && kotlin.math.abs(it.millis - e.createdAt) < 15 * 60_000 }
+                .forEach { t -> if (unskip.add(t.smsId)) fresh += t.copy(category = classifyPayee(t.merchant, state) ?: t.category) }
         }
         val existingIds = existing.map { it.smsId }.toSet()
         val found = mutableListOf<SmsTxn>()
@@ -104,6 +120,6 @@ object SmsReader {
             skip += g.filter { it.smsId !in existingIds }.map { it.smsId }
             if (g.any { it.autopay }) autopay += old.first().smsId
         }
-        return Scan(found.sortedByDescending { it.millis }, skip, drop, autopay - drop)
+        return Scan(found.sortedByDescending { it.millis }, skip, drop, autopay - drop, invalid, unskip - skip)
     }
 }

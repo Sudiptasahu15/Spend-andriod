@@ -60,7 +60,8 @@ fun SpendApp(store: Store, resumeTick: Int) {
         smsAllowed = SmsReader.hasPermission(ctx)
         val sc = if (smsAllowed) withContext(Dispatchers.IO) { SmsReader.scan(ctx, store.state.value) } else SmsReader.Scan()
         found = sc.found
-        store.applyScan(sc.skip, sc.dropExisting, sc.autopay)
+        store.applyScan(sc.skip, sc.dropExisting, sc.autopay, sc.invalid, sc.unskip)
+        if (sc.invalid.isNotEmpty()) snack.showSnackbar("Removed ${sc.invalid.size} ad or advance-notice SMS that weren't real spends")
         val wasManual = openAfterScan
         openAfterScan = false
         if (wasManual && found.isNotEmpty()) showReview = true

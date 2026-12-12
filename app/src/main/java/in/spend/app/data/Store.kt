@@ -104,13 +104,13 @@ class Store private constructor(context: Context) {
     }
 
     /** Applies an SMS scan: skips duplicates of entries already added, removes duplicate entries, flags auto pay. */
-    fun applyScan(skip: Set<String>, dropExisting: Set<String>, autopay: Set<String>) {
-        if (skip.isEmpty() && dropExisting.isEmpty() && autopay.isEmpty()) return
+    fun applyScan(skip: Set<String>, dropExisting: Set<String>, autopay: Set<String>, invalid: Set<String> = emptySet(), unskip: Set<String> = emptySet()) {
+        if (skip.isEmpty() && dropExisting.isEmpty() && autopay.isEmpty() && invalid.isEmpty() && unskip.isEmpty()) return
         update { s ->
             s.copy(
-                expenses = s.expenses.filter { it.source !in dropExisting }
+                expenses = s.expenses.filter { it.source !in dropExisting && it.source !in invalid }
                     .map { if (it.source in autopay && !it.autopay) it.copy(autopay = true) else it },
-                skippedSms = s.skippedSms + skip + dropExisting,
+                skippedSms = s.skippedSms - unskip + skip + dropExisting + invalid,
             )
         }
     }

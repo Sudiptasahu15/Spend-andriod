@@ -26,7 +26,13 @@ data class SmsTxn(
 
 object SmsParser {
     private val opt = setOf(RegexOption.IGNORE_CASE)
-    private val debit = Regex("""\b(debited|debit(?:ed)? by|spent|paid|sent|withdrawn|withdrawal|purchase|txn of|transaction of|dr\b|debit of|deducted|payment of)""", opt)
+    private val debit = Regex("""\b(debited|debit(?:ed)? by|spent|paid|sent|withdrawn|withdrawal|purchase|txn of|transaction of|debit of|deducted|payment of)""", opt)
+    /** "Dr" only counts as a debit next to an account ("A/c XX12 Dr"), never as a title ("Dr. Hasan"). */
+    private val drDebit = Regex("""(?:a/?c|acct|account)[^.]{0,40}?\bdr\b(?!\.?\s+[A-Z][a-z])""", opt)
+    /** Advance notices of a payment that hasn't happened yet. */
+    private val future = Regex("""will be (?:auto[- ]?)?(?:debited|deducted|charged|paid|processed)|to be (?:debited|deducted|charged)|shall be (?:debited|deducted)|\bscheduled\b|pre-?debit|\bupcoming\b|due for|\breminder\b|will be presented""", opt)
+    /** Marketing: recharge plans, offers, coupons. */
+    private val promo = Regex("""recharge now|\benjoy\b|get up to|apply now|limited period|\bhurry\b|\bexclusive\b|%\s*off|flat \d+%|\bdiscount|\bvoucher|\bcoupon|pre-?approved|congratulations|\bt&c|\btnc\b|download the app|\bplans? (?:start|at)\b|\bott\b|\bott's\b|\bbuy now|\bshop now|\bbook now|\bvalid till\b""", opt)
     private val reject = Regex(
         """\b(otp|one time password|verification code|refund|reversal|reversed|failed|declined|unsuccessful|will be debited|to be debited|is due|due on|due date|due by|requested|collect request|requesting|mandate (?:is |has been )?(?:created|registered|set ?up|request)|create mandate|bill generated|statement|minimum amount|min amt|offer|cashback|win\b|loan|emi of .* is due|unpaid|please pay|pay at|pay now|pay or withdraw|overdue|bit\.ly|tinyurl|click here)""", opt)
     /** Payments that move money rather than spend it. */
@@ -70,12 +76,14 @@ object SmsParser {
 
     /** Senders like "AX-HDFCBK" or "JM-SBIUPI"; personal numbers are ignored. */
     fun isBankSender(address: String?): Boolean =
-        address != null && address.any { it.isLetter() } && address.length in 3..20
+        address != null && address.any { it.isLetter() } && address.length in 3..20 &&
+            !address.trim().uppercase().endsWith("-P") // "-P" headers are promotional by Indian SMS rules
 
     fun parse(id: String, address: String?, body: String, millis: Long, zone: ZoneId = ZoneId.systemDefault()): SmsTxn? {
         if (!isBankSender(address)) return null
         val text = body.replace('\n', ' ')
-        if (!debit.containsMatchIn(text) || reject.containsMatchIn(text)) return null
+        if (!(debit.containsMatchIn(text) || drDebit.containsMatchIn(text))) return null
+        if (reject.containsMatchIn(text) || future.containsMatchIn(text) || promo.containsMatchIn(text)) return null
         if (creditOnly.containsMatchIn(text) && !Regex("""\bdebited\b""", opt).containsMatchIn(text)) return null
         val amt = (amountRx.find(text) ?: amountRx2.find(text))?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() ?: return null
         if (amt <= 0 || amt > 10_000_000) return null
