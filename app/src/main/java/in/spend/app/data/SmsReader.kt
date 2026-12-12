@@ -34,7 +34,7 @@ object SmsReader {
                     n++
                     val id = c.getLong(iId).toString()
                     if ("sms:$id" in known) continue
-                    SmsParser.parse(id, c.getString(iAd), c.getString(iBody) ?: continue, c.getLong(iDate))?.let { found += it }
+                    SmsParser.parse(id, c.getString(iAd), c.getString(iBody) ?: continue, c.getLong(iDate))?.let { t -> found += t.copy(category = classifyPayee(t.merchant, state) ?: t.category) }
                 }
             }
         } catch (e: Exception) {

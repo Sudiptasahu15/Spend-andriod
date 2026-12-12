@@ -33,7 +33,38 @@ data class SpendState(
     val budget: Long = 0,
     /** SMS ids the person chose not to import, so they are not offered again. */
     val skippedSms: Set<String> = emptySet(),
+    /** The person's own name as banks write it, to spot transfers to their own accounts. */
+    val ownerName: String = "",
+    /** Payee (lower case) -> "Self transfer" or "Card bill", learned when the person marks an SMS entry. */
+    val payeeRules: Map<String, String> = emptyMap(),
 )
+
+private val cardBillRx = Regex("""\bcred\b|credit card|card bill|cc bill|cardbill""", RegexOption.IGNORE_CASE)
+
+/** True when [payee] looks like the owner's own name: two name words match, or the whole name if it is one word. */
+fun isOwner(payee: String, owner: String): Boolean {
+    val words = owner.lowercase().split(Regex("[^a-z]+")).filter { it.length >= 3 }
+    if (words.isEmpty()) return false
+    val p = payee.lowercase().split(Regex("[^a-z]+")).toSet()
+    val hits = words.count { it in p }
+    return if (words.size == 1) hits == 1 && p.filter { it.isNotEmpty() }.size <= 2 else hits >= 2
+}
+
+/** "Self transfer", "Card bill" or null (a normal spend) for an imported payee name. */
+fun classifyPayee(payee: String, s: SpendState): String? {
+    val key = payee.trim().lowercase()
+    if (key.isEmpty()) return null
+    s.payeeRules[key]?.let { return it }
+    if (isOwner(payee, s.ownerName)) return "Self transfer"
+    if (cardBillRx.containsMatchIn(payee)) return "Card bill"
+    return null
+}
+
+/** Re-labels imported entries that are transfers or card bill payments, so they stop counting as spending. */
+fun reclassify(s: SpendState): SpendState = s.copy(expenses = s.expenses.map { e ->
+    if (e.source == null || e.category in NOT_SPEND) e
+    else classifyPayee(e.note, s)?.let { e.copy(category = it) } ?: e
+})
 
 /** Keeps every expense in one JSON file in the app's private storage. */
 class Store private constructor(context: Context) {
@@ -43,10 +74,20 @@ class Store private constructor(context: Context) {
     private val _state = MutableStateFlow(load())
     val state: StateFlow<SpendState> = _state.asStateFlow()
 
+    /** Marking an imported entry as a transfer or card bill teaches the app that payee for next time. */
     fun upsert(e: Expense) = update { s ->
         val rest = s.expenses.filterNot { it.id == e.id }
-        s.copy(expenses = rest + e)
+        val key = e.note.trim().lowercase()
+        val rules = when {
+            e.source == null || key.isEmpty() -> s.payeeRules
+            e.category in NOT_SPEND -> s.payeeRules + (key to e.category)
+            else -> s.payeeRules - key
+        }
+        val next = s.copy(expenses = rest + e, payeeRules = rules)
+        if (e.category in NOT_SPEND) reclassify(next) else next
     }
+
+    fun setOwnerName(n: String) = update { reclassify(it.copy(ownerName = n.trim())) }
 
     /** Deleting an SMS import also marks that SMS as skipped, so the next scan doesn't offer it again. */
     fun delete(id: String) = update { s ->
@@ -88,7 +129,9 @@ class Store private constructor(context: Context) {
                 }.getOrNull()
             }
             val sk = o.optJSONArray("skippedSms") ?: JSONArray()
-            SpendState(list, o.optLong("budget", 0), (0 until sk.length()).map { sk.getString(it) }.toSet())
+            val rj = o.optJSONObject("payeeRules") ?: JSONObject()
+            val rules = rj.keys().asSequence().associateWith { rj.getString(it) }
+            reclassify(SpendState(list, o.optLong("budget", 0), (0 until sk.length()).map { sk.getString(it) }.toSet(), o.optString("ownerName", ""), rules))
         }
     } catch (e: Exception) {
         SpendState()
@@ -106,6 +149,7 @@ class Store private constructor(context: Context) {
         }
         val o = JSONObject().put("version", 1).put("budget", s.budget).put("expenses", arr)
             .put("skippedSms", JSONArray(s.skippedSms.toList()))
+            .put("ownerName", s.ownerName).put("payeeRules", JSONObject(s.payeeRules))
         val tmp = File(file.parentFile, "spend.json.tmp")
         tmp.writeText(o.toString())
         if (!tmp.renameTo(file)) { file.writeText(o.toString()); tmp.delete() }

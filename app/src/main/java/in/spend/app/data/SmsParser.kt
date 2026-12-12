@@ -22,7 +22,10 @@ object SmsParser {
     private val opt = setOf(RegexOption.IGNORE_CASE)
     private val debit = Regex("""\b(debited|debit(?:ed)? by|spent|paid|sent|withdrawn|withdrawal|purchase|txn of|transaction of|dr\b|debit of|deducted|payment of)""", opt)
     private val reject = Regex(
-        """\b(otp|one time password|verification code|refund|reversal|reversed|failed|declined|unsuccessful|will be debited|to be debited|is due|due on|due date|due by|requested|collect request|requesting|mandate|bill generated|statement|minimum amount|min amt|available limit|offer|cashback|win\b|loan|emi of .* is due)""", opt)
+        """\b(otp|one time password|verification code|refund|reversal|reversed|failed|declined|unsuccessful|will be debited|to be debited|is due|due on|due date|due by|requested|collect request|requesting|mandate|bill generated|statement|minimum amount|min amt|available limit|offer|cashback|win\b|loan|emi of .* is due|unpaid|please pay|pay at|pay now|pay or withdraw|overdue|bit\.ly|tinyurl|click here)""", opt)
+    /** Payments that move money rather than spend it. */
+    private val cardBill = Regex("""\bcred\b|credit card (bill|payment)|towards (your )?credit card|cc bill|card ?bill payment""", opt)
+    private val selfXfer = Regex("""\bto self\b|self[- ]transfer|own account|to your (own )?a/?c\b""", opt)
     private val creditOnly = Regex("""\b(credited to your|has been credited|received from|deposited)""", opt)
     private val amountRx = Regex("""(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", opt)
     private val amountRx2 = Regex("""debited (?:by|for)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", opt)
@@ -55,7 +58,12 @@ object SmsParser {
             else -> "Other"
         }
         val date = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
-        val cat = if (mode == "Cash") "Other" else guessCategory("$merchant $text")
+        val cat = when {
+            selfXfer.containsMatchIn(text) -> "Self transfer"
+            cardBill.containsMatchIn("$merchant $text") -> "Card bill"
+            mode == "Cash" -> "Other"
+            else -> guessCategory("$merchant $text")
+        }
         return SmsTxn("sms:$id", amt, merchant, date, millis, mode, cat, body)
     }
 

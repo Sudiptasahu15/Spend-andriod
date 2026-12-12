@@ -11,7 +11,13 @@ val CATEGORIES = listOf(
     "Food" to 0xFFFF8A65, "Groceries" to 0xFF81C784, "Travel" to 0xFF64B5F6, "Fuel" to 0xFFFFB74D,
     "Shopping" to 0xFFBA68C8, "Bills" to 0xFF4DD0E1, "Rent" to 0xFFA1887F, "Health" to 0xFFE57373,
     "Fun" to 0xFFF06292, "Education" to 0xFF7986CB, "Family" to 0xFFAED581, "Other" to 0xFFB0BEC5,
+    "Self transfer" to 0xFFCFD8DC, "Card bill" to 0xFFCFD8DC,
 )
+
+/** Money moved, not spent: shown in lists but left out of every total. */
+val NOT_SPEND = setOf("Self transfer", "Card bill")
+fun Expense.counts() = category !in NOT_SPEND
+fun List<Expense>.spends() = filter { it.counts() }
 val PAY_MODES = listOf("UPI", "Cash", "Card", "Other")
 private val FIXED = setOf("Rent", "Bills", "Education", "Health")
 
@@ -22,17 +28,18 @@ private val inrFmt: NumberFormat = NumberFormat.getCurrencyInstance(Locale("en",
 }
 fun inr(v: Double): String = inrFmt.format(v.roundToLong())
 
-fun List<Expense>.total() = sumOf { it.amount }
+fun List<Expense>.total() = filter { it.counts() }.sumOf { it.amount }
 fun List<Expense>.inMonth(ym: YearMonth, upToDay: Int = 31) =
     filter { YearMonth.from(it.date) == ym && it.date.dayOfMonth <= upToDay }
 fun List<Expense>.byCategory(): Map<String, Double> =
-    groupBy { it.category }.mapValues { (_, v) -> v.total() }
+    filter { it.counts() }.groupBy { it.category }.mapValues { (_, v) -> v.total() }
 
 enum class Tone { WARN, GOOD, INFO }
 data class Tip(val tone: Tone, val title: String, val body: String)
 
 /** Simple, explainable rules over the person's own entries. */
-fun buildTips(all: List<Expense>, budget: Long, today: LocalDate = LocalDate.now()): List<Tip> {
+fun buildTips(entries: List<Expense>, budget: Long, today: LocalDate = LocalDate.now()): List<Tip> {
+    val all = entries.spends()
     val ym = YearMonth.from(today)
     val day = today.dayOfMonth
     val days = ym.lengthOfMonth()

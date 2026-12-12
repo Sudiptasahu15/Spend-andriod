@@ -76,6 +76,8 @@ import `in`.spend.app.data.byCategory
 import `in`.spend.app.data.categoryColor
 import `in`.spend.app.data.inMonth
 import `in`.spend.app.data.inr
+import `in`.spend.app.data.spends
+import `in`.spend.app.data.counts
 import `in`.spend.app.data.total
 import java.time.Instant
 import java.time.LocalDate
@@ -237,11 +239,11 @@ private fun ExpenseRow(e: Expense, showDate: Boolean, onEdit: (Expense) -> Unit,
             ) { Text(e.category.take(2), color = Ink, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(e.category, fontWeight = FontWeight.Bold)
+                Text(if (e.counts()) e.category else e.category + " · not counted", fontWeight = FontWeight.Bold)
                 val sub = listOfNotNull(e.note.ifBlank { null }, if (showDate) e.date.format(dayFmt) else null, e.mode).joinToString(" · ")
                 Text(sub, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(inr(e.amount), fontWeight = FontWeight.ExtraBold)
+            Text(inr(e.amount), fontWeight = FontWeight.ExtraBold, color = if (e.counts()) Color.Unspecified else Muted)
             IconButton(onClick = { onEdit(e) }) { Icon(Icons.Filled.Edit, "Edit", tint = Muted) }
             IconButton(onClick = { onDelete(e) }) { Icon(Icons.Filled.Delete, "Delete", tint = Muted) }
         }
@@ -314,7 +316,7 @@ private fun Kpi(value: String, label: String, modifier: Modifier = Modifier, hig
 @Composable
 private fun DayChart(mon: List<Expense>, ym: YearMonth, upto: Int) {
     val days = ym.lengthOfMonth()
-    val per = DoubleArray(days).also { a -> mon.forEach { a[it.date.dayOfMonth - 1] += it.amount } }
+    val per = DoubleArray(days).also { a -> mon.spends().forEach { a[it.date.dayOfMonth - 1] += it.amount } }
     val max = (per.maxOrNull() ?: 0.0).coerceAtLeast(1.0)
     val ink = MaterialTheme.colorScheme.onSurface
     val faint = MaterialTheme.colorScheme.outline
@@ -395,6 +397,8 @@ fun SettingsScreen(state: SpendState, store: Store, smsAllowed: Boolean, smsFoun
     val ctx = LocalContext.current
     var budget by rememberSaveable { mutableStateOf(if (state.budget > 0) state.budget.toString() else "") }
     var saved by remember { mutableStateOf<String?>(null) }
+    var owner by rememberSaveable { mutableStateOf(state.ownerName) }
+    var ownerSaved by remember { mutableStateOf<String?>(null) }
     LazyColumn(contentPadding = pagePad) {
         item {
             SectionTitle("Settings", top = 0)
@@ -415,6 +419,25 @@ fun SettingsScreen(state: SpendState, store: Store, smsAllowed: Boolean, smsFoun
                 shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp),
             ) { Text("Save budget", fontWeight = FontWeight.ExtraBold) }
             saved?.let { Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+
+            Text("Your name", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 28.dp))
+            Text(
+                "Money sent to your own name, credit card bill payments (like CRED) and anything marked Self transfer or Card bill is listed but not counted as spending.",
+                color = Muted, fontSize = 14.sp,
+            )
+            OutlinedTextField(
+                value = owner, onValueChange = { owner = it.take(60); ownerSaved = null },
+                placeholder = { Text("As it appears in bank SMS, e.g. Sudipta Sahu") }, singleLine = true,
+                shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            )
+            OutlinedButton(
+                onClick = {
+                    store.setOwnerName(owner)
+                    ownerSaved = if (owner.isBlank()) "Name removed." else "Saved. Transfers to ${owner.trim()} no longer count as spending."
+                },
+                shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp),
+            ) { Text("Save name") }
+            ownerSaved?.let { Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
 
             Text("Import from SMS", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 28.dp))
             Text(
