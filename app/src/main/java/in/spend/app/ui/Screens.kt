@@ -105,6 +105,7 @@ fun TodayScreen(
     state: SpendState, editing: Expense?,
     onSave: (Expense, Boolean) -> Unit, onCancelEdit: () -> Unit,
     onEdit: (Expense) -> Unit, onDelete: (Expense) -> Unit,
+    top: @Composable () -> Unit = {},
 ) {
     var amount by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("Food") }
@@ -127,6 +128,7 @@ fun TodayScreen(
     val week = state.expenses.filter { it.date < today && it.date >= today.minusDays(6) }.newestFirst()
 
     LazyColumn(contentPadding = pagePad) {
+        item { top() }
         item {
             SectionTitle(if (editing != null) "Edit expense" else "Add expense", top = 0)
             OutlinedTextField(
@@ -389,7 +391,7 @@ fun TipsScreen(state: SpendState) {
 /* ------------------------------ Settings ------------------------------ */
 
 @Composable
-fun SettingsScreen(state: SpendState, store: Store) {
+fun SettingsScreen(state: SpendState, store: Store, smsAllowed: Boolean, smsFound: Int, onCheckSms: () -> Unit) {
     val ctx = LocalContext.current
     var budget by rememberSaveable { mutableStateOf(if (state.budget > 0) state.budget.toString() else "") }
     var saved by remember { mutableStateOf<String?>(null) }
@@ -414,6 +416,19 @@ fun SettingsScreen(state: SpendState, store: Store) {
             ) { Text("Save budget", fontWeight = FontWeight.ExtraBold) }
             saved?.let { Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
 
+            Text("Import from SMS", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 28.dp))
+            Text(
+                if (smsAllowed) "On. Spend checks your bank and UPI debit messages each time you open it, from the start of last month, and asks you before adding anything." +
+                    (if (smsFound > 0) " $smsFound waiting for review." else "")
+                else "Off. Allow SMS access to turn bank and UPI debit messages into expenses after you review them.",
+                color = Muted, fontSize = 14.sp,
+            )
+            OutlinedButton(
+                onClick = onCheckSms, shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(52.dp),
+            ) { Text(if (smsAllowed) "Check SMS now" else "Allow SMS access") }
+            if (smsAllowed) Text("To turn it off, remove the SMS permission in Android Settings → Apps → Spend → Permissions.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+
             Text("Export", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 28.dp))
             Text("Share all ${state.expenses.size} expenses as CSV, to open in Excel or Google Sheets or keep as a backup.", color = Muted, fontSize = 14.sp)
             OutlinedButton(
@@ -429,7 +444,7 @@ fun SettingsScreen(state: SpendState, store: Store) {
             ) { Text("Share as CSV") }
 
             Text("Privacy", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 28.dp))
-            Text("Your expenses are stored only on this phone, inside the app. Uninstalling the app deletes them, so export a CSV first if you want a copy.", color = Muted, fontSize = 14.sp)
+            Text("Your expenses are stored only on this phone, inside the app. The app has no internet access, so SMS contents never leave the phone. Uninstalling the app deletes them, so export a CSV first if you want a copy.", color = Muted, fontSize = 14.sp)
         }
     }
 }

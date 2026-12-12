@@ -24,9 +24,16 @@ data class Expense(
     val date: LocalDate,
     val mode: String,
     val createdAt: Long = System.currentTimeMillis(),
+    /** "sms:<id>" when imported from a bank or UPI SMS, else null. */
+    val source: String? = null,
 )
 
-data class SpendState(val expenses: List<Expense> = emptyList(), val budget: Long = 0)
+data class SpendState(
+    val expenses: List<Expense> = emptyList(),
+    val budget: Long = 0,
+    /** SMS ids the person chose not to import, so they are not offered again. */
+    val skippedSms: Set<String> = emptySet(),
+)
 
 /** Keeps every expense in one JSON file in the app's private storage. */
 class Store private constructor(context: Context) {
@@ -41,7 +48,17 @@ class Store private constructor(context: Context) {
         s.copy(expenses = rest + e)
     }
 
-    fun delete(id: String) = update { s -> s.copy(expenses = s.expenses.filterNot { it.id == id }) }
+    /** Deleting an SMS import also marks that SMS as skipped, so the next scan doesn't offer it again. */
+    fun delete(id: String) = update { s ->
+        val src = s.expenses.firstOrNull { it.id == id }?.source
+        s.copy(expenses = s.expenses.filterNot { it.id == id }, skippedSms = if (src != null) s.skippedSms + src else s.skippedSms)
+    }
+
+    /** Adds the chosen SMS transactions and remembers the rest as skipped. */
+    fun importSms(add: List<Expense>, skip: Collection<String>) = update { s ->
+        val known = s.expenses.mapNotNull { it.source }.toSet()
+        s.copy(expenses = s.expenses + add.filter { it.source !in known }, skippedSms = s.skippedSms + skip)
+    }
 
     fun setBudget(b: Long) = update { it.copy(budget = b.coerceAtLeast(0)) }
 
@@ -66,10 +83,12 @@ class Store private constructor(context: Context) {
                         date = LocalDate.parse(x.getString("date")),
                         mode = x.optString("mode", "UPI"),
                         createdAt = x.optLong("createdAt", 0),
+                        source = x.optString("source", "").ifBlank { null },
                     )
                 }.getOrNull()
             }
-            SpendState(list, o.optLong("budget", 0))
+            val sk = o.optJSONArray("skippedSms") ?: JSONArray()
+            SpendState(list, o.optLong("budget", 0), (0 until sk.length()).map { sk.getString(it) }.toSet())
         }
     } catch (e: Exception) {
         SpendState()
@@ -82,9 +101,11 @@ class Store private constructor(context: Context) {
                 put("id", it.id); put("amount", it.amount); put("category", it.category)
                 put("note", it.note); put("date", it.date.toString()); put("mode", it.mode)
                 put("createdAt", it.createdAt)
+                it.source?.let { src -> put("source", src) }
             })
         }
         val o = JSONObject().put("version", 1).put("budget", s.budget).put("expenses", arr)
+            .put("skippedSms", JSONArray(s.skippedSms.toList()))
         val tmp = File(file.parentFile, "spend.json.tmp")
         tmp.writeText(o.toString())
         if (!tmp.renameTo(file)) { file.writeText(o.toString()); tmp.delete() }

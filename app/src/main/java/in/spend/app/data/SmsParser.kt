@@ -1,0 +1,114 @@
+package `in`.spend.app.data
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** A spend found in a bank or UPI SMS, waiting for the person to confirm it. */
+data class SmsTxn(
+    val smsId: String,
+    val amount: Double,
+    val merchant: String,
+    val date: LocalDate,
+    val millis: Long,
+    val mode: String,
+    val category: String,
+    val body: String,
+    /** Ids of duplicate messages about the same payment, skipped together with this one. */
+    val dupIds: List<String> = emptyList(),
+)
+
+object SmsParser {
+    private val opt = setOf(RegexOption.IGNORE_CASE)
+    private val debit = Regex("""\b(debited|debit(?:ed)? by|spent|paid|sent|withdrawn|withdrawal|purchase|txn of|transaction of|dr\b|debit of|deducted|payment of)""", opt)
+    private val reject = Regex(
+        """\b(otp|one time password|verification code|refund|reversal|reversed|failed|declined|unsuccessful|will be debited|to be debited|is due|due on|due date|due by|requested|collect request|requesting|mandate|bill generated|statement|minimum amount|min amt|available limit|offer|cashback|win\b|loan|emi of .* is due)""", opt)
+    private val creditOnly = Regex("""\b(credited to your|has been credited|received from|deposited)""", opt)
+    private val amountRx = Regex("""(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", opt)
+    private val amountRx2 = Regex("""debited (?:by|for)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", opt)
+    private val merchantRxs = listOf(
+        Regex("""\b(?:to|towards)\s+(?:vpa\s+)?([A-Za-z0-9][A-Za-z0-9 .&'@_\-]{1,40}?)(?=\s+(?:on|via|ref\w*|upi|using|from|for|dated|avl|avbl|txn|\(|-)\b|[.,;:(]|\s*$)""", opt),
+        Regex("""\bat\s+([A-Za-z0-9][A-Za-z0-9 .&'_\-]{1,40}?)(?=\s+(?:on|via|ref\w*|using|from|for|dated|avl|avbl|txn)\b|[.,;:(]|\s*$)""", opt),
+        Regex("""[;,.]\s*([A-Za-z][A-Za-z0-9 .&'_\-]{1,30}?)\s+credited\b""", opt),
+        Regex("""\binfo:?\s*(?:upi/)?([A-Za-z0-9 .&'@_/\-]{2,40})""", opt),
+    )
+    private val noise = setOf("your", "a/c", "ac", "account", "the", "you", "card", "upi", "mobile", "beneficiary")
+
+    /** Senders like "AX-HDFCBK" or "JM-SBIUPI"; personal numbers are ignored. */
+    fun isBankSender(address: String?): Boolean =
+        address != null && address.any { it.isLetter() } && address.length in 3..20
+
+    fun parse(id: String, address: String?, body: String, millis: Long, zone: ZoneId = ZoneId.systemDefault()): SmsTxn? {
+        if (!isBankSender(address)) return null
+        val text = body.replace('\n', ' ')
+        if (!debit.containsMatchIn(text) || reject.containsMatchIn(text)) return null
+        if (creditOnly.containsMatchIn(text) && !Regex("""\bdebited\b""", opt).containsMatchIn(text)) return null
+        val amt = (amountRx.find(text) ?: amountRx2.find(text))?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() ?: return null
+        if (amt <= 0 || amt > 10_000_000) return null
+        val lower = text.lowercase()
+        val atm = "atm" in lower || "withdrawn" in lower || "withdrawal" in lower
+        val merchant = if (atm) "ATM withdrawal" else merchantOf(text)
+        val mode = when {
+            atm -> "Cash"
+            "upi" in lower || "vpa" in lower || Regex("""^\s*sent (rs|inr|₹)""", opt).containsMatchIn(text) -> "UPI"
+            "card" in lower -> "Card"
+            else -> "Other"
+        }
+        val date = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+        val cat = if (mode == "Cash") "Other" else guessCategory("$merchant $text")
+        return SmsTxn("sms:$id", amt, merchant, date, millis, mode, cat, body)
+    }
+
+    fun merchantOf(text: String): String {
+        for (rx in merchantRxs) {
+            val m = rx.find(text) ?: continue
+            var v = m.groupValues[1].trim()
+            if (v.contains('@')) v = v.substringBefore('@')
+            if (v.contains('/')) {
+                v = v.split('/').map { it.trim() }
+                    .filter { seg -> seg.any(Char::isLetter) && seg.lowercase() !in setOf("upi", "dr", "cr", "p2a", "p2m", "imps", "neft") }
+                    .maxByOrNull { it.length } ?: ""
+            }
+            v = v.trim().trim('.', '-', '_')
+            if (v.isEmpty() || v.lowercase() in noise || v.lowercase().startsWith("a/c") || v.all { it.isDigit() || it == 'X' || it == 'x' || it == '*' }) continue
+            return v.split(' ').filter { it.isNotBlank() }.take(4).joinToString(" ")
+                .replace('.', ' ').trim()
+                .lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar(Char::uppercase) }
+        }
+        return ""
+    }
+
+    private val rules = listOf(
+        "Food" to listOf("swiggy", "zomato", "restaurant", "cafe", "dominos", "domino", "pizza", "kfc", "mcdonald", "burger", "biryani", "eatsure", "starbucks", "chaayos", "haldiram", "dhaba", "bakery", "food"),
+        "Groceries" to listOf("bigbasket", "blinkit", "zepto", "grofers", "dmart", "d mart", "jiomart", "reliance fresh", "more retail", "spencer", "instamart", "kirana", "supermarket", "grocery", "milk", "dairy", "vegetable"),
+        "Travel" to listOf("uber", "ola", "rapido", "irctc", "metro", "redbus", "makemytrip", "goibibo", "indigo", "air india", "akasa", "spicejet", "yatra", "cleartrip", "fastag", "parking", "toll"),
+        "Fuel" to listOf("petrol", "fuel", "hpcl", "bpcl", "indian oil", "iocl", "shell", "nayara", "filling station"),
+        "Shopping" to listOf("amazon", "flipkart", "myntra", "ajio", "meesho", "nykaa", "tata cliq", "croma", "reliance digital", "decathlon", "lifestyle", "pantaloons", "trends", "ikea"),
+        "Bills" to listOf("electricity", "airtel", "jio", "vodafone", " vi ", "recharge", "broadband", "bescom", "tata power", "adani", "msedcl", "tneb", "bses", "gas", "indane", "dth", "tata play", "bill", "postpaid", "act fibernet", "insurance", "lic"),
+        "Rent" to listOf("rent", "nobroker", "landlord", "maintenance", "society"),
+        "Health" to listOf("pharmacy", "apollo", "medplus", "1mg", "pharmeasy", "netmeds", "hospital", "clinic", "diagnostic", "lab", "chemist", "medical"),
+        "Fun" to listOf("netflix", "hotstar", "spotify", "bookmyshow", "pvr", "inox", "prime video", "youtube", "sonyliv", "zee5", "steam", "playstation", "gaming"),
+        "Education" to listOf("school", "college", "university", "fees", "udemy", "coursera", "byju", "unacademy", "tuition", "books"),
+    )
+
+    fun guessCategory(s: String): String {
+        val l = " " + s.lowercase() + " "
+        return rules.firstOrNull { (_, keys) -> keys.any { it in l } }?.first ?: "Other"
+    }
+
+    /** Banks and UPI apps often both send a message for one payment: keep one per amount within 15 minutes. */
+    fun dedupe(list: List<SmsTxn>): List<SmsTxn> {
+        val out = mutableListOf<SmsTxn>()
+        for (t in list.sortedBy { it.millis }) {
+            val i = out.indexOfFirst { it.amount == t.amount && kotlin.math.abs(it.millis - t.millis) < 15 * 60_000 }
+            if (i < 0) { out += t; continue }
+            val o = out[i]
+            out[i] = o.copy(
+                dupIds = o.dupIds + t.smsId,
+                merchant = o.merchant.ifEmpty { t.merchant },
+                category = if (o.category == "Other") t.category else o.category,
+            )
+        }
+        return out.sortedByDescending { it.millis }
+    }
+}

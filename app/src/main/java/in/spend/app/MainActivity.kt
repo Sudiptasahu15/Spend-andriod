@@ -11,6 +11,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val store = Store.get(this)
-        setContent { SpendTheme { SpendApp(store) } }
+        setContent { SpendTheme { SpendApp(store, resumeTick.intValue) } }
+    }
+
+    private val resumeTick = androidx.compose.runtime.mutableIntStateOf(0)
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick.intValue++
     }
 }
