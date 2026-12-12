@@ -65,6 +65,7 @@ fun classifyPayee(payee: String, s: SpendState): String? {
     s.payeeRules[key]?.let { return it }
     if (isOwner(payee, s.ownerName)) return "Self transfer"
     if (cardBillRx.containsMatchIn(payee)) return "Card bill"
+    if (INVEST_RX.containsMatchIn(payee)) return "Investment"
     return null
 }
 
@@ -100,6 +101,18 @@ class Store private constructor(context: Context) {
             )
         }
         if (e.category in NOT_SPEND) reclassify(next) else next
+    }
+
+    /** Applies an SMS scan: skips duplicates of entries already added, removes duplicate entries, flags auto pay. */
+    fun applyScan(skip: Set<String>, dropExisting: Set<String>, autopay: Set<String>) {
+        if (skip.isEmpty() && dropExisting.isEmpty() && autopay.isEmpty()) return
+        update { s ->
+            s.copy(
+                expenses = s.expenses.filter { it.source !in dropExisting }
+                    .map { if (it.source in autopay && !it.autopay) it.copy(autopay = true) else it },
+                skippedSms = s.skippedSms + skip + dropExisting,
+            )
+        }
     }
 
     /** Flags imported entries whose SMS turned out to be an auto-debit. */

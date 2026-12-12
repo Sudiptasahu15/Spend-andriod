@@ -19,6 +19,9 @@ data class SmsTxn(
     /** Card found in the message, e.g. "HDFC ••1234". */
     val card: String? = null,
     val autopay: Boolean = false,
+    /** UPI/IMPS reference (UTR/RRN), the same in the bank's and the app's message for one payment. */
+    val ref: String? = null,
+    val sender: String = "",
 )
 
 object SmsParser {
@@ -45,6 +48,11 @@ object SmsParser {
     }
 
     private val autopayRx = Regex("""auto ?pay|auto[- ]?debit|e-?mandate|\bmandate\b|standing instruction|\bsi\b|\bnach\b|\becs\b|recurring|\bsubscription\b""", opt)
+
+    private val refRx = Regex("""(?:utr|rrn|ref(?:erence)?|txn|transaction)\s*(?:no\.?|number|id|#)?\s*[:.#-]?\s*([0-9]{9,18})""", opt)
+    private val bare12 = Regex("""(?<![0-9])([0-9]{12})(?![0-9])""")
+
+    fun refOf(text: String): String? = (refRx.find(text) ?: bare12.find(text))?.groupValues?.get(1)
 
     fun isAutopay(body: String) = autopayRx.containsMatchIn(body)
 
@@ -86,12 +94,13 @@ object SmsParser {
         val date = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
         val cat = when {
             selfXfer.containsMatchIn(text) -> "Self transfer"
+            INVEST_RX.containsMatchIn("$merchant $text") -> "Investment"
             cardBill.containsMatchIn("$merchant $text") -> "Card bill"
             mode == "Cash" -> "Other"
             else -> guessCategory("$merchant $text")
         }
         val card = if (isCredit) bankOf(address!!) + (cardDigits.find(text)?.groupValues?.get(1)?.let { " ••$it" } ?: " card") else null
-        return SmsTxn("sms:$id", amt, merchant, date, millis, mode, cat, body, card = card, autopay = isAutopay(text))
+        return SmsTxn("sms:$id", amt, merchant, date, millis, mode, cat, body, card = card, autopay = isAutopay(text), ref = refOf(text), sender = address.uppercase().split('-').filter { s -> s.count { it.isLetter() } >= 3 }.maxByOrNull { it.length } ?: address)
     }
 
     fun merchantOf(text: String): String {
@@ -131,19 +140,41 @@ object SmsParser {
         return rules.firstOrNull { (_, keys) -> keys.any { it in l } }?.first ?: "Other"
     }
 
-    /** Banks and UPI apps often both send a message for one payment: keep one per amount within 15 minutes. */
-    fun dedupe(list: List<SmsTxn>): List<SmsTxn> {
-        val out = mutableListOf<SmsTxn>()
+    /**
+     * One payment often produces two messages (bank + UPI app, or bank + AutoPay notice).
+     * Same amount and: the same reference number, or within 15 minutes, or the same day from
+     * different senders when one of them is an auto-pay.
+     */
+    fun samePayment(a: SmsTxn, b: SmsTxn): Boolean {
+        if (a.amount != b.amount) return false
+        if (a.ref != null && b.ref != null) return a.ref == b.ref
+        if (kotlin.math.abs(a.millis - b.millis) < 15 * 60_000) return true
+        return a.date == b.date && a.sender != b.sender && (a.autopay || b.autopay)
+    }
+
+    /** Groups messages about the same payment; each group's first item is the earliest. */
+    fun groups(list: List<SmsTxn>): List<List<SmsTxn>> {
+        val out = mutableListOf<MutableList<SmsTxn>>()
         for (t in list.sortedBy { it.millis }) {
-            val i = out.indexOfFirst { it.amount == t.amount && kotlin.math.abs(it.millis - t.millis) < 15 * 60_000 }
-            if (i < 0) { out += t; continue }
-            val o = out[i]
-            out[i] = o.copy(
-                dupIds = o.dupIds + t.smsId,
-                merchant = o.merchant.ifEmpty { t.merchant },
-                category = if (o.category == "Other") t.category else o.category,
-            )
+            val g = out.firstOrNull { grp -> grp.any { samePayment(it, t) } }
+            if (g == null) out += mutableListOf(t) else g += t
         }
-        return out.sortedByDescending { it.millis }
+        return out
+    }
+
+    /** Keeps one per payment, carrying the best details from its duplicates. */
+    fun dedupe(list: List<SmsTxn>): List<SmsTxn> = groups(list).map { g -> merge(g) }.sortedByDescending { it.millis }
+
+    fun merge(g: List<SmsTxn>): SmsTxn {
+        val o = g.first()
+        val rest = g.drop(1)
+        return o.copy(
+            dupIds = o.dupIds + rest.map { it.smsId } + rest.flatMap { it.dupIds },
+            merchant = o.merchant.ifEmpty { rest.firstOrNull { it.merchant.isNotEmpty() }?.merchant ?: "" },
+            category = if (o.category == "Other") rest.firstOrNull { it.category != "Other" }?.category ?: "Other" else o.category,
+            autopay = g.any { it.autopay },
+            card = o.card ?: rest.firstNotNullOfOrNull { it.card },
+            ref = o.ref ?: rest.firstNotNullOfOrNull { it.ref },
+        )
     }
 }

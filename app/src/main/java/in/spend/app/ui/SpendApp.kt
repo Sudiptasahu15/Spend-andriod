@@ -58,8 +58,9 @@ fun SpendApp(store: Store, resumeTick: Int) {
     }
     LaunchedEffect(resumeTick, scanTick) {
         smsAllowed = SmsReader.hasPermission(ctx)
-        found = if (smsAllowed) withContext(Dispatchers.IO) { SmsReader.findNew(ctx, store.state.value) } else emptyList()
-        if (smsAllowed) store.markAutopay(withContext(Dispatchers.IO) { SmsReader.autopaySources(ctx, store.state.value) })
+        val sc = if (smsAllowed) withContext(Dispatchers.IO) { SmsReader.scan(ctx, store.state.value) } else SmsReader.Scan()
+        found = sc.found
+        store.applyScan(sc.skip, sc.dropExisting, sc.autopay)
         val wasManual = openAfterScan
         openAfterScan = false
         if (wasManual && found.isNotEmpty()) showReview = true

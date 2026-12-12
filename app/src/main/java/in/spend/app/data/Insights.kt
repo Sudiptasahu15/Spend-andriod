@@ -11,11 +11,17 @@ val CATEGORIES = listOf(
     "Food" to 0xFFF2994A, "Groceries" to 0xFF27AE60, "Travel" to 0xFF2F80ED, "Fuel" to 0xFFE2A100,
     "Shopping" to 0xFF9B51E0, "Bills" to 0xFF00A3A3, "Rent" to 0xFF8D6E63, "Health" to 0xFFE5484D,
     "Fun" to 0xFFE84393, "Education" to 0xFF5B6CF0, "Family" to 0xFF6BAA2E, "Other" to 0xFF7C8A84,
-    "Self transfer" to 0xFF9AA5A0, "Card bill" to 0xFF9AA5A0,
+    "Investment" to 0xFF0E9F6E, "Self transfer" to 0xFF9AA5A0, "Card bill" to 0xFF9AA5A0,
 )
 
-/** Money moved, not spent: shown in lists but left out of every total. */
-val NOT_SPEND = setOf("Self transfer", "Card bill")
+/** Saving, not spending: digital gold, SIPs, mutual funds, brokers, NPS/PPF. */
+val INVEST_RX = Regex(
+    """safe ?gold|digi(?:tal)? ?gold|augmont|mmtc|\bjar\b|mutual fund|\bsip\b|groww|zerodha|kuvera|indmoney|paytm money|\bcoin by|\bnps\b|\bppf\b|bse star|\bcams\b|kfin|upstox|angel one|smallcase|recurring deposit""",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Money moved or saved, not spent: shown in lists but left out of every total. */
+val NOT_SPEND = setOf("Investment", "Self transfer", "Card bill")
 fun Expense.counts() = category !in NOT_SPEND
 fun List<Expense>.spends() = filter { it.counts() }
 val PAY_MODES = listOf("UPI", "Credit card", "Card", "Cash", "Other")

@@ -110,11 +110,12 @@ private fun Expense.title() = note.ifBlank { category }
 
 /** White rounded card with a hairline border: the basic building block of every screen. */
 @Composable
-private fun Panel(modifier: Modifier = Modifier, pad: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
+private fun Panel(modifier: Modifier = Modifier, pad: Dp = 16.dp, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Column(
         modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape).padding(pad),
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(pad),
         content = content,
     )
 }
@@ -255,6 +256,11 @@ fun TodayScreen(
     val mon = state.expenses.inMonth(ym)
     val cc = mon.filter { it.mode == CREDIT && it.counts() }.total()
     val auto = mon.filter { it.autopay && it.counts() }.total()
+    var list by remember { mutableStateOf<String?>(null) } // "credit" or "auto"
+    when (list) {
+        "credit" -> CreditCardSheet(mon, null, onDismiss = { list = null }, onEdit = onEdit, onDelete = onDelete)
+        "auto" -> EntryListSheet("Auto pay", Icons.Rounded.Autorenew, blue(), mon.filter { it.autopay }, null, onDismiss = { list = null }, onEdit = onEdit, onDelete = onDelete)
+    }
 
     LazyColumn(contentPadding = pagePad) {
         item {
@@ -269,8 +275,8 @@ fun TodayScreen(
             banner()
             if (cc > 0 || auto > 0) {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatTile(Icons.Rounded.CreditCard, purple(), "On credit cards", inr(cc), Modifier.weight(1f))
-                    StatTile(Icons.Rounded.Autorenew, blue(), "Auto pay", inr(auto), Modifier.weight(1f))
+                    StatTile(Icons.Rounded.CreditCard, purple(), "Credit cards", inr(cc), Modifier.weight(1f)) { list = "credit" }
+                    StatTile(Icons.Rounded.Autorenew, blue(), "Auto pay", inr(auto), Modifier.weight(1f)) { list = "auto" }
                 }
             }
         }
@@ -283,12 +289,12 @@ fun TodayScreen(
 }
 
 @Composable
-private fun StatTile(icon: ImageVector, tint: Color, label: String, value: String, modifier: Modifier) {
-    Panel(modifier, pad = 14.dp) {
+private fun StatTile(icon: ImageVector, tint: Color, label: String, value: String, modifier: Modifier, onClick: () -> Unit) {
+    Panel(modifier, pad = 14.dp, onClick = onClick) {
         IconTile(icon, tint, 34.dp)
         Spacer(Modifier.height(10.dp))
         Text(value, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold)
-        Text("$label · this month", color = Muted, style = MaterialTheme.typography.labelMedium)
+        Text("$label · this month  ›", color = Muted, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -484,6 +490,10 @@ fun MonthScreen(state: SpendState, onEdit: (Expense) -> Unit, onDelete: (Expense
     val pt = prevSame.total()
     val change = if (pt > 0) ((tot - pt) / pt * 100) else null
     val groups = mon.newestFirst().groupBy { it.date }.toList()
+    var cardSheet by remember { mutableStateOf<String?>(null) } // "" = all cards
+    var autoSheet by remember { mutableStateOf(false) }
+    cardSheet?.let { f -> CreditCardSheet(mon, f.ifEmpty { null }, onDismiss = { cardSheet = null }, onEdit = onEdit, onDelete = onDelete) }
+    if (autoSheet) EntryListSheet("Auto pay", Icons.Rounded.Autorenew, blue(), mon.filter { it.autopay }, null, onDismiss = { autoSheet = false }, onEdit = onEdit, onDelete = onDelete)
 
     LazyColumn(contentPadding = pagePad) {
         item {
@@ -529,11 +539,11 @@ fun MonthScreen(state: SpendState, onEdit: (Expense) -> Unit, onDelete: (Expense
             val cc = mon.filter { it.mode == CREDIT && it.counts() }
             if (cc.isNotEmpty()) {
                 SectionLabel("Credit cards", inr(cc.total()))
-                Panel {
+                Panel(onClick = { cardSheet = "" }) {
                     val byCard = cc.groupBy { it.tag.ifBlank { "Untagged card" } }.mapValues { it.value.total() }.entries.sortedByDescending { it.value }
                     byCard.forEachIndexed { i, (t, v) ->
                         if (i > 0) HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.clickable { cardSheet = t }, verticalAlignment = Alignment.CenterVertically) {
                             IconTile(Icons.Rounded.CreditCard, purple(), 38.dp)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
@@ -541,15 +551,17 @@ fun MonthScreen(state: SpendState, onEdit: (Expense) -> Unit, onDelete: (Expense
                                 Text("${cc.count { it.tag.ifBlank { "Untagged card" } == t }} spends", color = Muted, style = MaterialTheme.typography.labelMedium)
                             }
                             Text(inr(v), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
                         }
                     }
+                    Text("See all credit card spends  ›", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
                 }
             }
 
             val ap = mon.filter { it.autopay && it.counts() }.newestFirst()
             if (ap.isNotEmpty()) {
                 SectionLabel("Auto pay", inr(ap.total()))
-                Panel {
+                Panel(onClick = { autoSheet = true }) {
                     ap.forEachIndexed { i, e ->
                         if (i > 0) HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         Row(Modifier.clickable { open = e }, verticalAlignment = Alignment.CenterVertically) {
@@ -871,5 +883,64 @@ private fun DetailLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text(label, color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(88.dp))
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/* ============================== Filtered lists ============================== */
+
+private const val NO_TAG = "Untagged card"
+
+/** Every credit card spend in the given entries, with a chip per card. */
+@Composable
+private fun CreditCardSheet(entries: List<Expense>, card: String?, onDismiss: () -> Unit, onEdit: (Expense) -> Unit, onDelete: (Expense) -> Unit) {
+    EntryListSheet(
+        "Credit card spends", Icons.Rounded.CreditCard, purple(),
+        entries.filter { it.mode == CREDIT }, filterBy = { it.tag.ifBlank { NO_TAG } }, initial = card,
+        onDismiss = onDismiss, onEdit = onEdit, onDelete = onDelete,
+    )
+}
+
+/** A bottom sheet listing entries (newest first, by day), with optional filter chips and a running total. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun EntryListSheet(
+    title: String, icon: ImageVector, tint: Color, entries: List<Expense>,
+    filterBy: ((Expense) -> String)?, initial: String? = null,
+    onDismiss: () -> Unit, onEdit: (Expense) -> Unit, onDelete: (Expense) -> Unit,
+) {
+    var filter by remember { mutableStateOf(initial) }
+    var open by remember { mutableStateOf<Expense?>(null) }
+    open?.let { e -> ExpenseDetail(e, onDismiss = { open = null }, onEdit = { open = null; onDismiss(); onEdit(e) }, onDelete = { open = null; onDelete(e) }) }
+    val shown = entries.filter { f -> filter == null || filterBy?.invoke(f) == filter }.newestFirst()
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconTile(icon, tint, 44.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleLarge)
+                    val ym = shown.firstOrNull()?.let { YearMonth.from(it.date) } ?: YearMonth.now()
+                    Text("${shown.size} in ${monthName(ym)}", color = Muted, style = MaterialTheme.typography.bodyMedium)
+                }
+                Text(inr(shown.total()), style = MaterialTheme.typography.headlineMedium)
+            }
+            if (filterBy != null) {
+                val totals = entries.groupBy(filterBy).mapValues { it.value.total() }.entries.sortedByDescending { it.value }
+                if (totals.size > 1) FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All · ${inr(entries.total())}") }, shape = RoundedCornerShape(12.dp))
+                    totals.forEach { (k, v) ->
+                        FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text("$k · ${inr(v)}") }, shape = RoundedCornerShape(12.dp),
+                            leadingIcon = { Icon(icon, null, Modifier.size(16.dp), tint = tint) })
+                    }
+                }
+            }
+            if (shown.isEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                EmptyCard(icon, "Nothing here yet", "No matching entries this month.")
+            }
+            shown.groupBy { it.date }.forEach { (d, list) -> DayGroup(d, list) { open = it } }
+        }
     }
 }

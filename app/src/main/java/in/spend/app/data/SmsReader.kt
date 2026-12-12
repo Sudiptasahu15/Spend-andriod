@@ -44,16 +44,27 @@ object SmsReader {
         }
     }
 
-    /**
-     * Debit transactions from bank/UPI SMS since the start of last month that are not
-     * already imported or skipped. Runs on a background thread.
-     */
-    fun findNew(ctx: Context, state: SpendState): List<SmsTxn> {
-        if (!hasPermission(ctx)) return emptyList()
+    /** Result of reading the inbox: new spends to review, and housekeeping for ones already added. */
+    data class Scan(
+        val found: List<SmsTxn> = emptyList(),
+        /** New messages that repeat a payment already added: skip them quietly. */
+        val skip: Set<String> = emptySet(),
+        /** Added entries that turned out to be a second message for the same payment. */
+        val dropExisting: Set<String> = emptySet(),
+        /** Added entries whose message is an auto-debit. */
+        val autopay: Set<String> = emptySet(),
+    )
+
+    /** Reads bank/UPI/card SMS since the start of last month. Runs on a background thread. */
+    fun scan(ctx: Context, state: SpendState): Scan {
+        if (!hasPermission(ctx)) return Scan()
         val since = LocalDate.now().withDayOfMonth(1).minusMonths(1)
             .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val known = state.expenses.mapNotNull { it.source }.toSet() + state.skippedSms
-        val found = mutableListOf<SmsTxn>()
+        val imported = state.expenses.mapNotNull { it.source }.toSet()
+        val notAuto = state.expenses.filter { !it.autopay }.mapNotNull { it.source }.toSet()
+        val existing = mutableListOf<SmsTxn>()
+        val fresh = mutableListOf<SmsTxn>()
+        val autopay = mutableSetOf<String>()
         try {
             ctx.contentResolver.query(
                 Uri.parse("content://sms/inbox"), arrayOf("_id", "address", "body", "date"),
@@ -62,16 +73,37 @@ object SmsReader {
                 val iId = c.getColumnIndexOrThrow("_id"); val iAd = c.getColumnIndexOrThrow("address")
                 val iBody = c.getColumnIndexOrThrow("body"); val iDate = c.getColumnIndexOrThrow("date")
                 var n = 0
-                while (c.moveToNext() && n < 5000) {
+                while (c.moveToNext() && n < 6000) {
                     n++
                     val id = c.getLong(iId).toString()
-                    if ("sms:$id" in known) continue
-                    SmsParser.parse(id, c.getString(iAd), c.getString(iBody) ?: continue, c.getLong(iDate))?.let { t -> found += t.copy(category = classifyPayee(t.merchant, state) ?: t.category) }
+                    val src = "sms:$id"
+                    if (src in state.skippedSms) continue
+                    val body = c.getString(iBody) ?: continue
+                    if (src in imported) {
+                        if (src in notAuto && SmsParser.isAutopay(body)) autopay += src
+                        // Parse without the spend filters' verdict mattering: we only need amount/ref/time to spot duplicates.
+                        SmsParser.parse(id, c.getString(iAd), body, c.getLong(iDate))?.let { existing += it }
+                        continue
+                    }
+                    SmsParser.parse(id, c.getString(iAd), body, c.getLong(iDate))
+                        ?.let { t -> fresh += t.copy(category = classifyPayee(t.merchant, state) ?: t.category) }
                 }
             }
         } catch (e: Exception) {
-            return emptyList()
+            return Scan()
         }
-        return SmsParser.dedupe(found)
+        val existingIds = existing.map { it.smsId }.toSet()
+        val found = mutableListOf<SmsTxn>()
+        val skip = mutableSetOf<String>()
+        val drop = mutableSetOf<String>()
+        for (g in SmsParser.groups(existing + fresh)) {
+            val old = g.filter { it.smsId in existingIds }
+            if (old.isEmpty()) { found += SmsParser.merge(g); continue }
+            // Keep the first entry already added; the rest are repeats of the same payment.
+            drop += old.drop(1).map { it.smsId }
+            skip += g.filter { it.smsId !in existingIds }.map { it.smsId }
+            if (g.any { it.autopay }) autopay += old.first().smsId
+        }
+        return Scan(found.sortedByDescending { it.millis }, skip, drop, autopay - drop)
     }
 }

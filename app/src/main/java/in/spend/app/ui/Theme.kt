@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -100,6 +101,7 @@ fun categoryIcon(c: String): ImageVector = when (c) {
     "Fun" -> Icons.Rounded.Movie
     "Education" -> Icons.Rounded.School
     "Family" -> Icons.Rounded.People
+    "Investment" -> Icons.Rounded.TrendingUp
     "Self transfer" -> Icons.Rounded.SwapHoriz
     "Card bill" -> Icons.Rounded.CreditCard
     else -> Icons.Rounded.Category
