@@ -1,4 +1,4 @@
-# Spend
+# SmartSpend
 
 A simple Android app to track daily spending in ₹, see monthly totals by category, and get suggestions based on your own spending.
 
@@ -12,7 +12,7 @@ Data stays on the phone (app-private JSON file). The app has no internet permiss
 
 ## Install
 
-Download the latest `Spend-*.apk` from **Releases**, open it on your phone and allow "Install unknown apps" for your browser or file manager when asked.
+Download the latest `SmartSpend-*.apk` from **Releases**, open it on your phone and allow "Install unknown apps" for your browser or file manager when asked.
 
 ## Build
 

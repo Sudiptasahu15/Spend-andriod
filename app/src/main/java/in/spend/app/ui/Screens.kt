@@ -266,7 +266,7 @@ fun TodayScreen(
         item {
             Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Spend", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("SmartSpend", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
                     Text(today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH)), color = Muted, style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -737,10 +737,10 @@ fun SettingsScreen(state: SpendState, store: Store, smsAllowed: Boolean, smsFoun
                     onClick = {
                         val send = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "Spend export ${LocalDate.now()}")
+                            putExtra(Intent.EXTRA_SUBJECT, "SmartSpend export ${LocalDate.now()}")
                             putExtra(Intent.EXTRA_TEXT, store.toCsv())
                         }
-                        ctx.startActivity(Intent.createChooser(send, "Export expenses"))
+                        ctx.startActivity(Intent.createChooser(send, "Export from SmartSpend"))
                     },
                     shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(50.dp),
                 ) { Text("Share as CSV") }

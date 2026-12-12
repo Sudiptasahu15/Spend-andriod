@@ -41,14 +41,14 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: gradle :app:assembleRelease --no-daemon --stacktrace
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk "Spend-1.0.${{ github.run_number }}.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "SmartSpend-1.0.${{ github.run_number }}.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: Spend-apk
-          path: Spend-*.apk
+          name: SmartSpend-apk
+          path: SmartSpend-*.apk
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: Spend 1.0.${{ github.run_number }}
-          files: Spend-*.apk
+          name: SmartSpend 1.0.${{ github.run_number }}
+          files: SmartSpend-*.apk
