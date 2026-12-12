@@ -18,7 +18,8 @@ val CATEGORIES = listOf(
 val NOT_SPEND = setOf("Self transfer", "Card bill")
 fun Expense.counts() = category !in NOT_SPEND
 fun List<Expense>.spends() = filter { it.counts() }
-val PAY_MODES = listOf("UPI", "Cash", "Card", "Other")
+val PAY_MODES = listOf("UPI", "Credit card", "Card", "Cash", "Other")
+const val CREDIT = "Credit card"
 private val FIXED = setOf("Rent", "Bills", "Education", "Health")
 
 fun categoryColor(c: String): Long = CATEGORIES.firstOrNull { it.first == c }?.second ?: 0xFFB0BEC5

@@ -16,16 +16,33 @@ data class SmsTxn(
     val body: String,
     /** Ids of duplicate messages about the same payment, skipped together with this one. */
     val dupIds: List<String> = emptyList(),
+    /** Card found in the message, e.g. "HDFC ••1234". */
+    val card: String? = null,
 )
 
 object SmsParser {
     private val opt = setOf(RegexOption.IGNORE_CASE)
     private val debit = Regex("""\b(debited|debit(?:ed)? by|spent|paid|sent|withdrawn|withdrawal|purchase|txn of|transaction of|dr\b|debit of|deducted|payment of)""", opt)
     private val reject = Regex(
-        """\b(otp|one time password|verification code|refund|reversal|reversed|failed|declined|unsuccessful|will be debited|to be debited|is due|due on|due date|due by|requested|collect request|requesting|mandate|bill generated|statement|minimum amount|min amt|available limit|offer|cashback|win\b|loan|emi of .* is due|unpaid|please pay|pay at|pay now|pay or withdraw|overdue|bit\.ly|tinyurl|click here)""", opt)
+        """\b(otp|one time password|verification code|refund|reversal|reversed|failed|declined|unsuccessful|will be debited|to be debited|is due|due on|due date|due by|requested|collect request|requesting|mandate|bill generated|statement|minimum amount|min amt|offer|cashback|win\b|loan|emi of .* is due|unpaid|please pay|pay at|pay now|pay or withdraw|overdue|bit\.ly|tinyurl|click here)""", opt)
     /** Payments that move money rather than spend it. */
     private val cardBill = Regex("""\bcred\b|credit card (bill|payment)|towards (your )?credit card|cc bill|card ?bill payment""", opt)
     private val selfXfer = Regex("""\bto self\b|self[- ]transfer|own account|to your (own )?a/?c\b""", opt)
+    /** A spend on a credit card: says so, or reports the remaining credit limit. */
+    private val creditCard = Regex("""credit card|\bcc\b|avl\.? ?(?:limit|lmt|bal)|available (?:credit )?limit|credit limit""", opt)
+    private val cardDigits = Regex("""(?:card|\bcc\b)[^0-9]{0,30}?(?:x+|\*+|ending (?:with |in )?|no\.? ?|#)\s*(\d{4})\b""", opt)
+    private val banks = listOf(
+        "HDFC" to "HDFC", "ICICI" to "ICICI", "SBI" to "SBI", "AXIS" to "Axis", "KOTAK" to "Kotak", "KMB" to "Kotak",
+        "IDFC" to "IDFC First", "YES" to "Yes Bank", "INDUS" to "IndusInd", "AMEX" to "Amex", "RBL" to "RBL",
+        "AUBANK" to "AU", "ONECRD" to "OneCard", "ONECARD" to "OneCard", "HSBC" to "HSBC", "SCB" to "StanChart",
+        "STANC" to "StanChart", "BOB" to "BoB", "CITI" to "Citi", "FEDERAL" to "Federal", "FEDBNK" to "Federal",
+    )
+
+    private fun bankOf(address: String): String {
+        val seg = address.uppercase().split('-').filter { s -> s.count { it.isLetter() } >= 3 }.maxByOrNull { it.length } ?: address.uppercase()
+        return banks.firstOrNull { seg.contains(it.first) }?.second ?: seg.take(6)
+    }
+
     private val creditOnly = Regex("""\b(credited to your|has been credited|received from|deposited)""", opt)
     private val amountRx = Regex("""(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", opt)
     private val amountRx2 = Regex("""debited (?:by|for)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", opt)
@@ -34,6 +51,7 @@ object SmsParser {
         Regex("""\bat\s+([A-Za-z0-9][A-Za-z0-9 .&'_\-]{1,40}?)(?=\s+(?:on|via|ref\w*|using|from|for|dated|avl|avbl|txn)\b|[.,;:(]|\s*$)""", opt),
         Regex("""[;,.]\s*([A-Za-z][A-Za-z0-9 .&'_\-]{1,30}?)\s+credited\b""", opt),
         Regex("""\binfo:?\s*(?:upi/)?([A-Za-z0-9 .&'@_/\-]{2,40})""", opt),
+        Regex("""\bon\s+([A-Za-z][A-Za-z0-9 .&'_*\-]{1,40}?)(?=\.\s|\s+avl|\s+avbl|\.?\s*$)""", opt),
     )
     private val noise = setOf("your", "a/c", "ac", "account", "the", "you", "card", "upi", "mobile", "beneficiary")
 
@@ -51,8 +69,11 @@ object SmsParser {
         val lower = text.lowercase()
         val atm = "atm" in lower || "withdrawn" in lower || "withdrawal" in lower
         val merchant = if (atm) "ATM withdrawal" else merchantOf(text)
+        val isCredit = !atm && !Regex("""debit card""", opt).containsMatchIn(text) && creditCard.containsMatchIn(text) &&
+            ("card" in lower || Regex("""\bcc\b""", opt).containsMatchIn(text))
         val mode = when {
             atm -> "Cash"
+            isCredit -> CREDIT
             "upi" in lower || "vpa" in lower || Regex("""^\s*sent (rs|inr|₹)""", opt).containsMatchIn(text) -> "UPI"
             "card" in lower -> "Card"
             else -> "Other"
@@ -64,7 +85,8 @@ object SmsParser {
             mode == "Cash" -> "Other"
             else -> guessCategory("$merchant $text")
         }
-        return SmsTxn("sms:$id", amt, merchant, date, millis, mode, cat, body)
+        val card = if (isCredit) bankOf(address!!) + (cardDigits.find(text)?.groupValues?.get(1)?.let { " ••$it" } ?: " card") else null
+        return SmsTxn("sms:$id", amt, merchant, date, millis, mode, cat, body, card = card)
     }
 
     fun merchantOf(text: String): String {

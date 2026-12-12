@@ -83,6 +83,7 @@ import `in`.spend.app.data.inMonth
 import `in`.spend.app.data.inr
 import `in`.spend.app.data.spends
 import `in`.spend.app.data.counts
+import `in`.spend.app.data.CREDIT
 import `in`.spend.app.data.total
 import java.time.Instant
 import java.time.LocalDate
@@ -122,16 +123,17 @@ fun TodayScreen(
     var note by rememberSaveable { mutableStateOf("") }
     var dateStr by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var mode by rememberSaveable { mutableStateOf("UPI") }
+    var tag by rememberSaveable { mutableStateOf("") }
     var showDate by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
 
     LaunchedEffect(editing?.id) {
         editing?.let {
             amount = if (it.amount % 1.0 == 0.0) it.amount.toLong().toString() else it.amount.toString()
-            category = it.category; note = it.note; dateStr = it.date.toString(); mode = it.mode
+            category = it.category; note = it.note; dateStr = it.date.toString(); mode = it.mode; tag = it.tag
         }
     }
-    fun reset() { amount = ""; note = ""; dateStr = LocalDate.now().toString() }
+    fun reset() { amount = ""; note = ""; tag = ""; dateStr = LocalDate.now().toString() }
 
     val today = LocalDate.now()
     val todays = state.expenses.filter { it.date == today }.newestFirst()
@@ -183,13 +185,26 @@ fun TodayScreen(
                     }
                 }
             }
+            if (mode == CREDIT || tag.isNotBlank()) {
+                OutlinedTextField(
+                    value = tag, onValueChange = { tag = it.take(40) },
+                    label = { Text(if (mode == CREDIT) "Which card? (tag)" else "Tag") },
+                    placeholder = { Text("e.g. HDFC Regalia") },
+                    supportingText = editing?.cardId?.let { cid -> { Text("Renames $cid on every entry") } },
+                    singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                )
+                val known = state.expenses.map { it.tag }.filter { it.isNotBlank() && it != tag }.distinct().take(6)
+                if (known.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    known.forEach { t -> FilterChip(selected = false, onClick = { tag = t }, label = { Text(t) }) }
+                }
+            }
             Row(Modifier.padding(top = 10.dp)) {
                 Button(
                     onClick = {
                         val a = amount.toDoubleOrNull()
                         if (a == null || a <= 0) { error = true; return@Button }
                         val e = (editing ?: Expense(amount = a, category = category, note = "", date = today, mode = mode))
-                            .copy(amount = (a * 100).roundToInt() / 100.0, category = category, note = note.trim(), date = LocalDate.parse(dateStr), mode = mode)
+                            .copy(amount = (a * 100).roundToInt() / 100.0, category = category, note = note.trim(), date = LocalDate.parse(dateStr), mode = mode, tag = tag.trim())
                         onSave(e, editing != null); reset()
                     },
                     shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).height(52.dp),
@@ -252,6 +267,7 @@ private fun ExpenseRow(e: Expense, showDate: Boolean, onEdit: (Expense) -> Unit,
                 Text(if (e.counts()) e.category else e.category + " · not counted", fontWeight = FontWeight.Bold)
                 val sub = listOfNotNull(e.note.ifBlank { null }, if (showDate) e.date.format(dayFmt) else null, e.mode).joinToString(" · ")
                 Text(sub, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (e.mode == CREDIT || e.tag.isNotBlank()) TagPill(if (e.mode == CREDIT) "Credit card" + (if (e.tag.isNotBlank()) " · " + e.tag else "") else e.tag, credit = e.mode == CREDIT)
             }
             Text(inr(e.amount), fontWeight = FontWeight.ExtraBold, color = if (e.counts()) Color.Unspecified else Muted)
             IconButton(onClick = { onEdit(e) }) { Icon(Icons.Filled.Edit, "Edit", tint = Muted) }
@@ -305,6 +321,17 @@ fun MonthScreen(state: SpendState, onEdit: (Expense) -> Unit, onDelete: (Expense
             if (bc.isEmpty()) Text("No expenses this month.", color = Muted)
             val max = bc.firstOrNull()?.value ?: 1.0
             bc.forEach { (c, v) -> CategoryRow(c, v, tot, max, pc[c] ?: 0.0) }
+            val cc = mon.filter { it.mode == CREDIT && it.counts() }
+            if (cc.isNotEmpty()) {
+                SectionTitle("On credit cards · ${inr(cc.total())}")
+                cc.groupBy { it.tag.ifBlank { "No tag yet" } }.mapValues { it.value.total() }.entries.sortedByDescending { it.value }.forEach { (t, v) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TagPill(t, credit = true)
+                        Spacer(Modifier.weight(1f))
+                        Text(inr(v), fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
             SectionTitle("All expenses")
         }
         expenseRows(mon.newestFirst(), showDate = true, empty = "Nothing recorded.", onEdit, onDelete)
@@ -515,6 +542,7 @@ private fun ExpenseDetail(e: Expense, onDismiss: () -> Unit, onEdit: () -> Unit)
                 if (e.note.isNotBlank()) DetailLine(if (src != null) "Paid to" else "Note", e.note)
                 DetailLine("Category", if (e.counts()) e.category else e.category + " (not counted)")
                 DetailLine("Paid by", e.mode)
+                if (e.tag.isNotBlank()) DetailLine("Tag", e.tag)
                 if (src != null) {
                     Text("Original SMS", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
                     when {
@@ -541,4 +569,18 @@ private fun DetailLine(label: String, value: String) {
         Text(label, color = Muted, fontSize = 14.sp, modifier = Modifier.width(80.dp))
         Text(value, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
+}
+
+private val CardPurple = Color(0xFF5E35B1)
+
+/** Small label under an entry; purple for credit card spends so they stand out. */
+@Composable
+private fun TagPill(text: String, credit: Boolean) {
+    Text(
+        text, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        color = if (credit) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp))
+            .background(if (credit) CardPurple else MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
 }

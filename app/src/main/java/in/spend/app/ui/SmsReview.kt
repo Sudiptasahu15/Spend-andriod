@@ -88,7 +88,7 @@ fun SmsReviewDialog(
                         onClick = {
                             val add = chosen.map {
                                 Expense(amount = it.amount, category = cats[it.smsId] ?: it.category, note = it.merchant,
-                                    date = it.date, mode = it.mode, createdAt = it.millis, source = it.smsId)
+                                    date = it.date, mode = it.mode, createdAt = it.millis, source = it.smsId, cardId = it.card)
                             }
                             val skip = found.filter { picked[it.smsId] != true }.map { it.smsId } + found.flatMap { it.dupIds }
                             onDone(add, skip)

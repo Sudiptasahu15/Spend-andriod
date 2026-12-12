@@ -26,6 +26,10 @@ data class Expense(
     val createdAt: Long = System.currentTimeMillis(),
     /** "sms:<id>" when imported from a bank or UPI SMS, else null. */
     val source: String? = null,
+    /** Free label, e.g. which credit card: "HDFC Regalia". */
+    val tag: String = "",
+    /** Card found in the SMS, e.g. "HDFC ••1234"; tagging one entry names that card everywhere. */
+    val cardId: String? = null,
 )
 
 data class SpendState(
@@ -37,6 +41,8 @@ data class SpendState(
     val ownerName: String = "",
     /** Payee (lower case) -> "Self transfer" or "Card bill", learned when the person marks an SMS entry. */
     val payeeRules: Map<String, String> = emptyMap(),
+    /** Card id from SMS -> the person's name for that card. */
+    val cardNames: Map<String, String> = emptyMap(),
 )
 
 private val cardBillRx = Regex("""\bcred\b|credit card|card bill|cc bill|cardbill""", RegexOption.IGNORE_CASE)
@@ -83,7 +89,14 @@ class Store private constructor(context: Context) {
             e.category in NOT_SPEND -> s.payeeRules + (key to e.category)
             else -> s.payeeRules - key
         }
-        val next = s.copy(expenses = rest + e, payeeRules = rules)
+        var next = s.copy(expenses = rest + e, payeeRules = rules)
+        val card = e.cardId
+        if (card != null && e.tag.isNotBlank() && s.cardNames[card] != e.tag) {
+            next = next.copy(
+                cardNames = next.cardNames + (card to e.tag),
+                expenses = next.expenses.map { if (it.cardId == card) it.copy(tag = e.tag) else it },
+            )
+        }
         if (e.category in NOT_SPEND) reclassify(next) else next
     }
 
@@ -98,7 +111,11 @@ class Store private constructor(context: Context) {
     /** Adds the chosen SMS transactions and remembers the rest as skipped. */
     fun importSms(add: List<Expense>, skip: Collection<String>) = update { s ->
         val known = s.expenses.mapNotNull { it.source }.toSet()
-        s.copy(expenses = s.expenses + add.filter { it.source !in known }, skippedSms = s.skippedSms + skip)
+        val named = add.filter { it.source !in known }.map { x ->
+            val card = x.cardId
+            if (card != null && x.tag.isBlank()) x.copy(tag = s.cardNames[card] ?: card) else x
+        }
+        s.copy(expenses = s.expenses + named, skippedSms = s.skippedSms + skip)
     }
 
     fun setBudget(b: Long) = update { it.copy(budget = b.coerceAtLeast(0)) }
@@ -125,13 +142,17 @@ class Store private constructor(context: Context) {
                         mode = x.optString("mode", "UPI"),
                         createdAt = x.optLong("createdAt", 0),
                         source = x.optString("source", "").ifBlank { null },
+                        tag = x.optString("tag", ""),
+                        cardId = x.optString("cardId", "").ifBlank { null },
                     )
                 }.getOrNull()
             }
             val sk = o.optJSONArray("skippedSms") ?: JSONArray()
             val rj = o.optJSONObject("payeeRules") ?: JSONObject()
             val rules = rj.keys().asSequence().associateWith { rj.getString(it) }
-            reclassify(SpendState(list, o.optLong("budget", 0), (0 until sk.length()).map { sk.getString(it) }.toSet(), o.optString("ownerName", ""), rules))
+            val cj = o.optJSONObject("cardNames") ?: JSONObject()
+            val cards = cj.keys().asSequence().associateWith { cj.getString(it) }
+            reclassify(SpendState(list, o.optLong("budget", 0), (0 until sk.length()).map { sk.getString(it) }.toSet(), o.optString("ownerName", ""), rules, cards))
         }
     } catch (e: Exception) {
         SpendState()
@@ -145,11 +166,13 @@ class Store private constructor(context: Context) {
                 put("note", it.note); put("date", it.date.toString()); put("mode", it.mode)
                 put("createdAt", it.createdAt)
                 it.source?.let { src -> put("source", src) }
+                if (it.tag.isNotBlank()) put("tag", it.tag)
+                it.cardId?.let { c -> put("cardId", c) }
             })
         }
         val o = JSONObject().put("version", 1).put("budget", s.budget).put("expenses", arr)
             .put("skippedSms", JSONArray(s.skippedSms.toList()))
-            .put("ownerName", s.ownerName).put("payeeRules", JSONObject(s.payeeRules))
+            .put("ownerName", s.ownerName).put("payeeRules", JSONObject(s.payeeRules)).put("cardNames", JSONObject(s.cardNames))
         val tmp = File(file.parentFile, "spend.json.tmp")
         tmp.writeText(o.toString())
         if (!tmp.renameTo(file)) { file.writeText(o.toString()); tmp.delete() }
@@ -158,9 +181,9 @@ class Store private constructor(context: Context) {
     fun toCsv(): String {
         fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
         return buildString {
-            append("Date,Amount,Category,Note,Paid by\n")
+            append("Date,Amount,Category,Note,Paid by,Tag\n")
             _state.value.expenses.sortedByDescending { it.date }.forEach {
-                append("${it.date},${it.amount},${q(it.category)},${q(it.note)},${q(it.mode)}\n")
+                append("${it.date},${it.amount},${q(it.category)},${q(it.note)},${q(it.mode)},${q(it.tag)}\n")
             }
         }
     }
