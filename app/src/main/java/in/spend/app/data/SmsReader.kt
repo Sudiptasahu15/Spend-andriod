@@ -12,6 +12,26 @@ object SmsReader {
     fun hasPermission(ctx: Context) =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
 
+    /** Imported entries (not yet flagged) whose SMS is an auto-debit. */
+    fun autopaySources(ctx: Context, state: SpendState): Set<String> {
+        val want = state.expenses.filter { !it.autopay && it.source != null }.mapNotNull { it.source }.toSet()
+        if (want.isEmpty() || !hasPermission(ctx)) return emptySet()
+        val out = mutableSetOf<String>()
+        try {
+            ctx.contentResolver.query(Uri.parse("content://sms/inbox"), arrayOf("_id", "body"), null, null, "date DESC")?.use { c ->
+                var n = 0
+                while (c.moveToNext() && n < 8000) {
+                    n++
+                    val src = "sms:" + c.getLong(0)
+                    if (src in want && SmsParser.isAutopay(c.getString(1) ?: "")) out += src
+                }
+            }
+        } catch (e: Exception) {
+            return emptySet()
+        }
+        return out
+    }
+
     /** The original text and time of an imported SMS ("sms:<id>"), or null if it's gone or access is off. */
     fun fetch(ctx: Context, source: String): Pair<String, Long>? {
         if (!hasPermission(ctx) || !source.startsWith("sms:")) return null

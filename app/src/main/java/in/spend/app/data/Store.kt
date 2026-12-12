@@ -30,6 +30,8 @@ data class Expense(
     val tag: String = "",
     /** Card found in the SMS, e.g. "HDFC ••1234"; tagging one entry names that card everywhere. */
     val cardId: String? = null,
+    /** Auto-debit: UPI AutoPay, e-mandate, NACH/ECS, standing instruction. */
+    val autopay: Boolean = false,
 )
 
 data class SpendState(
@@ -100,6 +102,12 @@ class Store private constructor(context: Context) {
         if (e.category in NOT_SPEND) reclassify(next) else next
     }
 
+    /** Flags imported entries whose SMS turned out to be an auto-debit. */
+    fun markAutopay(sources: Set<String>) {
+        if (sources.isEmpty()) return
+        update { s -> s.copy(expenses = s.expenses.map { if (it.source in sources && !it.autopay) it.copy(autopay = true) else it }) }
+    }
+
     fun setOwnerName(n: String) = update { reclassify(it.copy(ownerName = n.trim())) }
 
     /** Deleting an SMS import also marks that SMS as skipped, so the next scan doesn't offer it again. */
@@ -144,6 +152,7 @@ class Store private constructor(context: Context) {
                         source = x.optString("source", "").ifBlank { null },
                         tag = x.optString("tag", ""),
                         cardId = x.optString("cardId", "").ifBlank { null },
+                        autopay = x.optBoolean("autopay", false),
                     )
                 }.getOrNull()
             }
@@ -168,6 +177,7 @@ class Store private constructor(context: Context) {
                 it.source?.let { src -> put("source", src) }
                 if (it.tag.isNotBlank()) put("tag", it.tag)
                 it.cardId?.let { c -> put("cardId", c) }
+                if (it.autopay) put("autopay", true)
             })
         }
         val o = JSONObject().put("version", 1).put("budget", s.budget).put("expenses", arr)

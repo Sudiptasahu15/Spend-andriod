@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Rupee sign on the yellow adaptive-icon background -->
+<!-- Rupee sign on the green adaptive-icon background -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#101418"
+    <path android:fillColor="#C8F169"
         android:pathData="M38,34h32v6h-11.2c1.9,1.9 3.2,4.3 3.7,7H70v6h-7.5c-1,7.6 -7,13 -15.3,13.9L64,80h-9.3L38.8,66v-5.6H45c5.3,0 9.1,-3 10,-7.4H38v-6h16.8c-1.1,-4.2 -4.8,-7 -9.8,-7H38z" />
 </vector>

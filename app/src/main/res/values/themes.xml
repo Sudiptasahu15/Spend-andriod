@@ -1,8 +1,8 @@
 <resources>
     <style name="Theme.Spend" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#FFD84A</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">#FFFFFF</item>
-        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:windowBackground">#F3F5F4</item>
     </style>
 </resources>

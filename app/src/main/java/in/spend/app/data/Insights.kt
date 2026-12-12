@@ -8,10 +8,10 @@ import java.util.Locale
 import kotlin.math.roundToLong
 
 val CATEGORIES = listOf(
-    "Food" to 0xFFFF8A65, "Groceries" to 0xFF81C784, "Travel" to 0xFF64B5F6, "Fuel" to 0xFFFFB74D,
-    "Shopping" to 0xFFBA68C8, "Bills" to 0xFF4DD0E1, "Rent" to 0xFFA1887F, "Health" to 0xFFE57373,
-    "Fun" to 0xFFF06292, "Education" to 0xFF7986CB, "Family" to 0xFFAED581, "Other" to 0xFFB0BEC5,
-    "Self transfer" to 0xFFCFD8DC, "Card bill" to 0xFFCFD8DC,
+    "Food" to 0xFFF2994A, "Groceries" to 0xFF27AE60, "Travel" to 0xFF2F80ED, "Fuel" to 0xFFE2A100,
+    "Shopping" to 0xFF9B51E0, "Bills" to 0xFF00A3A3, "Rent" to 0xFF8D6E63, "Health" to 0xFFE5484D,
+    "Fun" to 0xFFE84393, "Education" to 0xFF5B6CF0, "Family" to 0xFF6BAA2E, "Other" to 0xFF7C8A84,
+    "Self transfer" to 0xFF9AA5A0, "Card bill" to 0xFF9AA5A0,
 )
 
 /** Money moved, not spent: shown in lists but left out of every total. */
@@ -22,7 +22,7 @@ val PAY_MODES = listOf("UPI", "Credit card", "Card", "Cash", "Other")
 const val CREDIT = "Credit card"
 private val FIXED = setOf("Rent", "Bills", "Education", "Health")
 
-fun categoryColor(c: String): Long = CATEGORIES.firstOrNull { it.first == c }?.second ?: 0xFFB0BEC5
+fun categoryColor(c: String): Long = CATEGORIES.firstOrNull { it.first == c }?.second ?: 0xFF7C8A84
 
 private val inrFmt: NumberFormat = NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {
     maximumFractionDigits = 0; minimumFractionDigits = 0

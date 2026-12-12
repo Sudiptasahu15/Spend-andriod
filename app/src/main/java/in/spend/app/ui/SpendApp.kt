@@ -5,74 +5,40 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import `in`.spend.app.data.Expense
 import `in`.spend.app.data.SmsReader
 import `in`.spend.app.data.SmsTxn
-import `in`.spend.app.data.SpendState
 import `in`.spend.app.data.Store
-import `in`.spend.app.data.inMonth
 import `in`.spend.app.data.inr
-import `in`.spend.app.data.total
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
-import java.time.YearMonth
-import java.time.format.TextStyle as JTextStyle
-import java.util.Locale
 
 enum class Tab(val label: String, val icon: ImageVector) {
-    TODAY("Today", Icons.Filled.Home), MONTH("Month", Icons.Filled.DateRange),
-    TIPS("Tips", Icons.Filled.Star), SETTINGS("Settings", Icons.Filled.Settings)
+    TODAY("Home", Icons.Rounded.Home), MONTH("Month", Icons.Rounded.CalendarMonth),
+    TIPS("Insights", Icons.Rounded.Insights), SETTINGS("Settings", Icons.Rounded.Settings)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SpendApp(store: Store, resumeTick: Int) {
     val state by store.state.collectAsState()
@@ -93,6 +59,7 @@ fun SpendApp(store: Store, resumeTick: Int) {
     LaunchedEffect(resumeTick, scanTick) {
         smsAllowed = SmsReader.hasPermission(ctx)
         found = if (smsAllowed) withContext(Dispatchers.IO) { SmsReader.findNew(ctx, store.state.value) } else emptyList()
+        if (smsAllowed) store.markAutopay(withContext(Dispatchers.IO) { SmsReader.autopaySources(ctx, store.state.value) })
         val wasManual = openAfterScan
         openAfterScan = false
         if (wasManual && found.isNotEmpty()) showReview = true
@@ -100,6 +67,7 @@ fun SpendApp(store: Store, resumeTick: Int) {
     }
     var tab by rememberSaveable { mutableStateOf(Tab.TODAY) }
     var editing by remember { mutableStateOf<Expense?>(null) }
+    var adding by remember { mutableStateOf(false) }
 
     fun deleteWithUndo(e: Expense) {
         store.delete(e.id)
@@ -109,7 +77,7 @@ fun SpendApp(store: Store, resumeTick: Int) {
             if (r == SnackbarResult.ActionPerformed) store.upsert(e)
         }
     }
-    fun edit(e: Expense) { editing = e; tab = Tab.TODAY }
+    fun edit(e: Expense) { editing = e }
     fun checkSms() { if (smsAllowed) { openAfterScan = true; scanTick++ } else askSms.launch(Manifest.permission.READ_SMS) }
 
     if (showReview && found.isNotEmpty()) {
@@ -120,17 +88,41 @@ fun SpendApp(store: Store, resumeTick: Int) {
             },
             onLater = { showReview = false })
     }
+    if (adding || editing != null) {
+        ExpenseSheet(state, editing,
+            onSave = { e, isEdit ->
+                store.upsert(e); editing = null; adding = false
+                scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(if (isEdit) "Saved" else "Added ${inr(e.amount)} · ${e.category}") }
+            },
+            onDismiss = { editing = null; adding = false })
+    }
 
     Scaffold(
-        topBar = { Header(state) { tab = Tab.SETTINGS } },
+        containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snack) },
+        floatingActionButton = {
+            if (tab == Tab.TODAY || tab == Tab.MONTH) {
+                ExtendedFloatingActionButton(
+                    onClick = { adding = true },
+                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                    text = { Text("Add expense", fontWeight = FontWeight.SemiBold) },
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                )
+            }
+        },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
-                        icon = { Icon(t.icon, contentDescription = null) }, label = { Text(t.label) },
-                        colors = NavigationBarItemDefaults.colors(indicatorColor = Yellow, selectedIconColor = Ink),
+                        icon = { Icon(t.icon, contentDescription = null) }, label = { Text(t.label, fontWeight = FontWeight.SemiBold) },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                        ),
                     )
                 }
             }
@@ -138,13 +130,8 @@ fun SpendApp(store: Store, resumeTick: Int) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
-                Tab.TODAY -> TodayScreen(state, editing,
-                    onSave = { e, isEdit ->
-                        store.upsert(e); editing = null
-                        scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(if (isEdit) "Saved" else "Added ${inr(e.amount)} · ${e.category}") }
-                    },
-                    onCancelEdit = { editing = null }, onEdit = ::edit, onDelete = ::deleteWithUndo,
-                    top = {
+                Tab.TODAY -> TodayScreen(state, onBudget = { tab = Tab.SETTINGS }, onEdit = ::edit, onDelete = ::deleteWithUndo,
+                    banner = {
                         SmsBanner(smsAllowed, smsIntroHidden, found.size,
                             onAllow = { askSms.launch(Manifest.permission.READ_SMS) },
                             onHide = { smsIntroHidden = true; prefs.edit().putBoolean("smsIntroHidden", true).apply() },
@@ -159,75 +146,37 @@ fun SpendApp(store: Store, resumeTick: Int) {
 }
 
 @Composable
-private fun Header(state: SpendState, onSetBudget: () -> Unit) {
-    val today = LocalDate.now()
-    val ym = YearMonth.from(today)
-    val todayTotal = state.expenses.filter { it.date == today }.total()
-    val month = state.expenses.inMonth(ym).total()
-    Column(
-        Modifier.fillMaxWidth()
-            .background(Yellow)
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-    ) {
-            Text("Spend", color = Ink, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1.2f)) {
-                    Text("Spent today", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(inr(todayTotal), color = Ink, style = MaterialTheme.typography.headlineLarge)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("${ym.month.getDisplayName(JTextStyle.FULL, Locale.ENGLISH)} so far", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(inr(month), color = Ink, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            if (state.budget > 0) {
-                val days = ym.lengthOfMonth()
-                val left = state.budget - month
-                val daysLeft = days - today.dayOfMonth + 1
-                LinearProgressIndicator(
-                    progress = { (month / state.budget).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(6.dp)),
-                    color = Ink, trackColor = Ink.copy(alpha = 0.15f), strokeCap = StrokeCap.Round,
-                    drawStopIndicator = {},
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    if (left <= 0) "Over budget by ${inr(-left)} (budget ${inr(state.budget.toDouble())})"
-                    else "${inr(left)} left · about ${inr(left / daysLeft)} a day for $daysLeft day${if (daysLeft > 1) "s" else ""}",
-                    color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                )
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("No monthly budget yet.", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.width(4.dp))
-                    TextButton(onClick = onSetBudget) { Text("Set one", color = Ink, fontWeight = FontWeight.ExtraBold) }
-                }
-            }
-    }
-}
-
-@Composable
 private fun SmsBanner(allowed: Boolean, introHidden: Boolean, count: Int, onAllow: () -> Unit, onHide: () -> Unit, onReview: () -> Unit) {
     if (allowed && count == 0) return
     if (!allowed && introHidden) return
+    val shape = RoundedCornerShape(20.dp)
     Column(
-        Modifier.fillMaxWidth().padding(bottom = 16.dp).clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant).padding(14.dp)
+        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(shape)
+            .background(MaterialTheme.colorScheme.secondaryContainer).padding(16.dp)
     ) {
-        if (allowed) {
-            Text("$count new spend${if (count == 1) "" else "s"} in your SMS", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-            Text("From your bank and UPI messages. Check them before they're added.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-            androidx.compose.material3.Button(onClick = onReview, modifier = Modifier.padding(top = 8.dp)) { Text("Review", fontWeight = FontWeight.Bold) }
-        } else {
-            Text("Add spends from bank SMS automatically", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-            Text("Spend can read your bank and UPI debit messages on this phone and suggest them as expenses. You confirm each one. Nothing leaves your phone.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-            Row(Modifier.padding(top = 8.dp)) {
-                androidx.compose.material3.Button(onClick = onAllow) { Text("Allow SMS access", fontWeight = FontWeight.Bold) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Sms, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (allowed) "$count new spend${if (count == 1) "" else "s"} in your SMS" else "Add spends from bank SMS",
+                    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Text(
+                    if (allowed) "Check them before they're added." else "Bank, card and UPI messages become expenses after you confirm. Nothing leaves your phone.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
+                )
+            }
+        }
+        Row(Modifier.padding(top = 10.dp)) {
+            if (allowed) {
+                Button(onClick = onReview, shape = RoundedCornerShape(12.dp)) { Text("Review") }
+            } else {
+                Button(onClick = onAllow, shape = RoundedCornerShape(12.dp)) { Text("Allow SMS access") }
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = onHide) { Text("No thanks") }
+                TextButton(onClick = onHide) { Text("Not now") }
             }
         }
     }

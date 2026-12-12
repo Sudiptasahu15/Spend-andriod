@@ -66,12 +66,12 @@ fun SmsReviewDialog(
     Dialog(onDismissRequest = onLater, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column {
-                Column(Modifier.fillMaxWidth().background(Yellow).padding(16.dp)) {
-                    Text("${found.size} spend${if (found.size == 1) "" else "s"} found in your SMS", color = Ink, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp)
-                    Text("Untick anything that isn't a real expense, like money sent to your own account. Tap a category to change it.", color = Ink, fontSize = 14.sp)
+                Column(Modifier.fillMaxWidth().background(Brand).padding(16.dp)) {
+                    Text("${found.size} spend${if (found.size == 1) "" else "s"} found in your SMS", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp)
+                    Text("Untick anything that isn't a real expense, like money sent to your own account. Tap a category to change it.", color = Color.White, fontSize = 14.sp)
                     Row(Modifier.padding(top = 4.dp)) {
-                        TextButton(onClick = { found.forEach { picked[it.smsId] = true } }) { Text("Select all", color = Ink, fontWeight = FontWeight.Bold) }
-                        TextButton(onClick = { found.forEach { picked[it.smsId] = false } }) { Text("Select none", color = Ink, fontWeight = FontWeight.Bold) }
+                        TextButton(onClick = { found.forEach { picked[it.smsId] = true } }) { Text("Select all", color = Color.White, fontWeight = FontWeight.Bold) }
+                        TextButton(onClick = { found.forEach { picked[it.smsId] = false } }) { Text("Select none", color = Color.White, fontWeight = FontWeight.Bold) }
                     }
                 }
                 LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp)) {
@@ -88,7 +88,7 @@ fun SmsReviewDialog(
                         onClick = {
                             val add = chosen.map {
                                 Expense(amount = it.amount, category = cats[it.smsId] ?: it.category, note = it.merchant,
-                                    date = it.date, mode = it.mode, createdAt = it.millis, source = it.smsId, cardId = it.card)
+                                    date = it.date, mode = it.mode, createdAt = it.millis, source = it.smsId, cardId = it.card, autopay = it.autopay)
                             }
                             val skip = found.filter { picked[it.smsId] != true }.map { it.smsId } + found.flatMap { it.dupIds }
                             onDone(add, skip)
