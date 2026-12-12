@@ -514,10 +514,15 @@ fun SettingsScreen(state: SpendState, store: Store, smsAllowed: Boolean, smsFoun
 private val fullFmt = DateTimeFormatter.ofPattern("EEE, d MMM yyyy 'at' h:mm a", Locale.ENGLISH)
 private val dateOnlyFmt = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
 
-/** Tap an entry: amount, payee, date and time, and the original SMS for imported ones. */
+/** Tap an entry: amount, payee, date and time, tag, and the original SMS for imported ones. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExpenseDetail(e: Expense, onDismiss: () -> Unit, onEdit: () -> Unit) {
     val ctx = LocalContext.current
+    val store = remember { Store.get(ctx) }
+    var tagText by remember(e.id) { mutableStateOf(e.tag) }
+    val changed = tagText.trim() != e.tag
+    val knownTags = remember(e.id) { store.state.value.expenses.map { it.tag }.filter { it.isNotBlank() }.distinct().take(8) }
     val src = e.source
     var sms by remember(e.id) { mutableStateOf<Pair<String, Long>?>(null) }
     var loaded by remember(e.id) { mutableStateOf(src == null) }
@@ -533,7 +538,12 @@ private fun ExpenseDetail(e: Expense, onDismiss: () -> Unit, onEdit: () -> Unit)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = {
+            TextButton(onClick = {
+                if (changed) store.upsert(e.copy(tag = tagText.trim()))
+                onDismiss()
+            }) { Text(if (changed) "Save tag" else "Close", fontWeight = FontWeight.Bold) }
+        },
         dismissButton = { TextButton(onClick = onEdit) { Text("Edit") } },
         title = { Text(inr(e.amount), fontWeight = FontWeight.ExtraBold) },
         text = {
@@ -542,7 +552,19 @@ private fun ExpenseDetail(e: Expense, onDismiss: () -> Unit, onEdit: () -> Unit)
                 if (e.note.isNotBlank()) DetailLine(if (src != null) "Paid to" else "Note", e.note)
                 DetailLine("Category", if (e.counts()) e.category else e.category + " (not counted)")
                 DetailLine("Paid by", e.mode)
-                if (e.tag.isNotBlank()) DetailLine("Tag", e.tag)
+                Text("Tag", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
+                OutlinedTextField(
+                    value = tagText, onValueChange = { tagText = it.take(40) },
+                    placeholder = { Text(if (e.mode == CREDIT) "e.g. HDFC Regalia" else "e.g. Trip, Office, Gift") },
+                    singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
+                )
+                val suggestions = knownTags.filter { it != tagText.trim() }
+                if (suggestions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    suggestions.forEach { t -> FilterChip(selected = false, onClick = { tagText = t }, label = { Text(t) }) }
+                }
+                e.cardId?.let { cid ->
+                    if (changed && tagText.isNotBlank()) Text("Also renames every entry from $cid.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                }
                 if (src != null) {
                     Text("Original SMS", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
                     when {
