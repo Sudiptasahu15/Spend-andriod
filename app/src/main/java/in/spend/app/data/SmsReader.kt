@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -57,6 +58,10 @@ object SmsReader {
         val invalid: Set<String> = emptySet(),
         /** Messages wrongly skipped as duplicates of an invalid entry: offer them again. */
         val unskip: Set<String> = emptySet(),
+        /** Added entries dated by a late SMS's arrival: source -> (payment date, payment time). */
+        val redate: Map<String, Pair<LocalDate, Long>> = emptyMap(),
+        /** Bills, card statements and challans found in the inbox. */
+        val bills: List<Bill> = emptyList(),
     )
 
     /** Reads bank/UPI/card SMS since the start of last month. Runs on a background thread. */
@@ -71,6 +76,10 @@ object SmsReader {
         val autopay = mutableSetOf<String>()
         val invalid = mutableSetOf<String>()
         val skippedParsed = mutableListOf<SmsTxn>()
+        val redate = mutableMapOf<String, Pair<LocalDate, Long>>()
+        val dateOf = state.expenses.filter { it.source != null }.associate { it.source!! to it.date }
+        val bills = mutableListOf<Bill>()
+        val paidSignals = mutableListOf<BillParser.Paid>()
         try {
             ctx.contentResolver.query(
                 Uri.parse("content://sms/inbox"), arrayOf("_id", "address", "body", "date"),
@@ -84,6 +93,9 @@ object SmsReader {
                     val id = c.getLong(iId).toString()
                     val src = "sms:$id"
                     val body = c.getString(iBody) ?: continue
+                    val address = c.getString(iAd)
+                    BillParser.parse(id, address, body, c.getLong(iDate))?.let { bills += it }
+                    BillParser.paid(address, body, c.getLong(iDate))?.let { paidSignals += it }
                     if (src in state.skippedSms) {
                         SmsParser.parse(id, c.getString(iAd), body, c.getLong(iDate))?.let { skippedParsed += it }
                         continue
@@ -91,6 +103,9 @@ object SmsReader {
                     if (src in imported) {
                         val t = SmsParser.parse(id, c.getString(iAd), body, c.getLong(iDate))
                         if (t == null) { invalid += src; continue }
+                        // Entry was dated by when a late SMS arrived; move it to the payment date written in the text.
+                        val arrived = Instant.ofEpochMilli(t.receivedMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+                        if (t.date != arrived && dateOf[src] == arrived) redate[src] = t.date to t.millis
                         if (src in notAuto && SmsParser.isAutopay(body)) autopay += src
                         existing += t
                         continue
@@ -120,6 +135,9 @@ object SmsReader {
             skip += g.filter { it.smsId !in existingIds }.map { it.smsId }
             if (g.any { it.autopay }) autopay += old.first().smsId
         }
-        return Scan(found.sortedByDescending { it.millis }, skip, drop, autopay - drop, invalid, unskip - skip)
+        return Scan(
+            found.sortedByDescending { it.millis }, skip, drop, autopay - drop, invalid, unskip - skip,
+            redate - drop - invalid, BillParser.settle(bills, paidSignals, state.expenses),
+        )
     }
 }

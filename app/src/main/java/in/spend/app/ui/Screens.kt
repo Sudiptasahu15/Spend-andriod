@@ -24,6 +24,9 @@ import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ElectricBolt
+import androidx.compose.material.icons.rounded.LocalPolice
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
@@ -50,6 +53,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import `in`.spend.app.data.Bill
+import `in`.spend.app.data.BillParser
 import `in`.spend.app.data.CATEGORIES
 import `in`.spend.app.data.CREDIT
 import `in`.spend.app.data.Expense
@@ -245,7 +250,11 @@ fun TodayScreen(
     onEdit: (Expense) -> Unit,
     onDelete: (Expense) -> Unit,
     banner: @Composable () -> Unit = {},
+    bills: List<Bill> = emptyList(),
+    onBillPaid: (Bill) -> Unit = {},
 ) {
+    var openBill by remember { mutableStateOf<Bill?>(null) }
+    openBill?.let { b -> BillDetail(b, onDismiss = { openBill = null }, onPaid = { openBill = null; onBillPaid(b) }) }
     var open by remember { mutableStateOf<Expense?>(null) }
     open?.let { e -> ExpenseDetail(e, onDismiss = { open = null }, onEdit = { open = null; onEdit(e) }, onDelete = { open = null; onDelete(e) }) }
 
@@ -279,6 +288,7 @@ fun TodayScreen(
                     StatTile(Icons.Rounded.Autorenew, blue(), "Auto pay", inr(auto), Modifier.weight(1f)) { list = "auto" }
                 }
             }
+            if (bills.isNotEmpty()) UpcomingBills(bills) { openBill = it }
         }
         if (groups.isEmpty()) item {
             Spacer(Modifier.height(18.dp))
@@ -790,7 +800,9 @@ fun ExpenseDetail(e: Expense, onDismiss: () -> Unit, onEdit: () -> Unit, onDelet
         }
     }
     val found = sms
-    val whenMillis = found?.second ?: e.createdAt.takeIf { it > 0 && Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() == e.date }
+    fun onDate(ms: Long?) = ms?.takeIf { it > 0 && Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() == e.date }
+    // The payment time saved on the entry (read from the SMS text), else the SMS arrival time if it's the same day.
+    val whenMillis = onDate(e.createdAt) ?: onDate(found?.second)
     val whenText = whenMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(fullFmt) } ?: e.date.format(dateOnlyFmt)
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -941,6 +953,103 @@ private fun EntryListSheet(
                 EmptyCard(icon, "Nothing here yet", "No matching entries this month.")
             }
             shown.groupBy { it.date }.forEach { (d, list) -> DayGroup(d, list) { open = it } }
+        }
+    }
+}
+
+/* ============================== Upcoming bills ============================== */
+
+private val dueFmt = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+
+private fun billIcon(kind: String): ImageVector = when (kind) {
+    BillParser.CARD -> Icons.Rounded.CreditCard
+    BillParser.POWER -> Icons.Rounded.ElectricBolt
+    BillParser.CHALLAN -> Icons.Rounded.LocalPolice
+    else -> Icons.Rounded.ReceiptLong
+}
+
+@Composable
+private fun billTint(kind: String): Color = when (kind) {
+    BillParser.CARD -> purple()
+    BillParser.POWER -> Color(0xFFE2A100)
+    BillParser.CHALLAN -> MaterialTheme.colorScheme.error
+    else -> Color(0xFF00A3A3)
+}
+
+/** "Due in 5 days", "Due today", "Overdue by 2 days", or when the SMS came if there's no due date. */
+private fun dueText(b: Bill): Pair<String, Boolean> {
+    val d = b.dueDate ?: return "Received ${b.received.format(dueFmt)}" to false
+    val days = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), d)
+    return when {
+        days < 0 -> "Overdue by ${-days} day${if (days == -1L) "" else "s"} · ${d.format(dueFmt)}" to true
+        days == 0L -> "Due today" to true
+        days == 1L -> "Due tomorrow" to true
+        else -> "Due ${d.format(dueFmt)} · in $days days" to (days <= 3)
+    }
+}
+
+@Composable
+private fun UpcomingBills(bills: List<Bill>, onOpen: (Bill) -> Unit) {
+    SectionLabel("Upcoming bills", inr(bills.sumOf { it.amount ?: 0.0 }), top = 18.dp)
+    Panel(pad = 0.dp) {
+        bills.forEachIndexed { i, b ->
+            if (i > 0) HorizontalDivider(Modifier.padding(start = 70.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            val (due, urgent) = dueText(b)
+            Row(
+                Modifier.fillMaxWidth().clickable { onOpen(b) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconTile(billIcon(b.kind), billTint(b.kind), 44.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(b.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(due, color = if (urgent) MaterialTheme.colorScheme.error else Muted, style = MaterialTheme.typography.bodyMedium, fontSize = 13.sp,
+                        fontWeight = if (urgent) FontWeight.SemiBold else null)
+                    b.minDue?.let { Text("Min due ${inr(it)}", color = Muted, style = MaterialTheme.typography.labelMedium) }
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(b.amount?.let { inr(it) } ?: "—", style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BillDetail(b: Bill, onDismiss: () -> Unit, onPaid: () -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconTile(billIcon(b.kind), billTint(b.kind), 52.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(b.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(b.kind, color = Muted, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(b.amount?.let { inr(it) } ?: "Amount not in SMS", style = MaterialTheme.typography.displaySmall)
+            Spacer(Modifier.height(16.dp))
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 14.dp, vertical = 6.dp)) {
+                DetailLine("Due", b.dueDate?.format(dateOnlyFmt) ?: "Not mentioned")
+                b.minDue?.let { DetailLine("Min due", inr(it)) }
+                DetailLine("SMS on", b.received.format(dateOnlyFmt))
+            }
+            FieldLabel("Original SMS")
+            Text(
+                b.body, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)).padding(14.dp),
+            )
+            Text("Paid bills drop off on their own when the payment SMS or a matching entry shows up.", color = Muted,
+                style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 10.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(14.dp), modifier = Modifier.height(50.dp)) { Text("Close") }
+                Button(onClick = onPaid, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f).height(50.dp)) {
+                    Icon(Icons.Rounded.CheckCircle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Mark as paid")
+                }
+            }
         }
     }
 }

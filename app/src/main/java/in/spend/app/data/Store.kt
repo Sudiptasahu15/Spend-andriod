@@ -45,6 +45,8 @@ data class SpendState(
     val payeeRules: Map<String, String> = emptyMap(),
     /** Card id from SMS -> the person's name for that card. */
     val cardNames: Map<String, String> = emptyMap(),
+    /** Bill SMS ids the person marked paid or dismissed. */
+    val paidBills: Set<String> = emptySet(),
 )
 
 private val cardBillRx = Regex("""\bcred\b|credit card|card bill|cc bill|cardbill""", RegexOption.IGNORE_CASE)
@@ -104,12 +106,16 @@ class Store private constructor(context: Context) {
     }
 
     /** Applies an SMS scan: skips duplicates of entries already added, removes duplicate entries, flags auto pay. */
-    fun applyScan(skip: Set<String>, dropExisting: Set<String>, autopay: Set<String>, invalid: Set<String> = emptySet(), unskip: Set<String> = emptySet()) {
-        if (skip.isEmpty() && dropExisting.isEmpty() && autopay.isEmpty() && invalid.isEmpty() && unskip.isEmpty()) return
+    fun applyScan(
+        skip: Set<String>, dropExisting: Set<String>, autopay: Set<String>, invalid: Set<String> = emptySet(),
+        unskip: Set<String> = emptySet(), redate: Map<String, Pair<LocalDate, Long>> = emptyMap(),
+    ) {
+        if (skip.isEmpty() && dropExisting.isEmpty() && autopay.isEmpty() && invalid.isEmpty() && unskip.isEmpty() && redate.isEmpty()) return
         update { s ->
             s.copy(
                 expenses = s.expenses.filter { it.source !in dropExisting && it.source !in invalid }
-                    .map { if (it.source in autopay && !it.autopay) it.copy(autopay = true) else it },
+                    .map { if (it.source in autopay && !it.autopay) it.copy(autopay = true) else it }
+                    .map { e -> redate[e.source]?.let { (d, ms) -> e.copy(date = d, createdAt = ms) } ?: e },
                 skippedSms = s.skippedSms - unskip + skip + dropExisting + invalid,
             )
         }
@@ -138,6 +144,9 @@ class Store private constructor(context: Context) {
         }
         s.copy(expenses = s.expenses + named, skippedSms = s.skippedSms + skip)
     }
+
+    /** Hides a bill from Upcoming (paid, or not really a bill); [paid] false brings it back. */
+    fun setBillPaid(id: String, paid: Boolean) = update { s -> s.copy(paidBills = if (paid) s.paidBills + id else s.paidBills - id) }
 
     fun setBudget(b: Long) = update { it.copy(budget = b.coerceAtLeast(0)) }
 
@@ -174,7 +183,9 @@ class Store private constructor(context: Context) {
             val rules = rj.keys().asSequence().associateWith { rj.getString(it) }
             val cj = o.optJSONObject("cardNames") ?: JSONObject()
             val cards = cj.keys().asSequence().associateWith { cj.getString(it) }
-            reclassify(SpendState(list, o.optLong("budget", 0), (0 until sk.length()).map { sk.getString(it) }.toSet(), o.optString("ownerName", ""), rules, cards))
+            val pb = o.optJSONArray("paidBills") ?: JSONArray()
+            reclassify(SpendState(list, o.optLong("budget", 0), (0 until sk.length()).map { sk.getString(it) }.toSet(), o.optString("ownerName", ""), rules, cards,
+                (0 until pb.length()).map { pb.getString(it) }.toSet()))
         }
     } catch (e: Exception) {
         SpendState()
@@ -196,6 +207,7 @@ class Store private constructor(context: Context) {
         val o = JSONObject().put("version", 1).put("budget", s.budget).put("expenses", arr)
             .put("skippedSms", JSONArray(s.skippedSms.toList()))
             .put("ownerName", s.ownerName).put("payeeRules", JSONObject(s.payeeRules)).put("cardNames", JSONObject(s.cardNames))
+            .put("paidBills", JSONArray(s.paidBills.toList()))
         val tmp = File(file.parentFile, "spend.json.tmp")
         tmp.writeText(o.toString())
         if (!tmp.renameTo(file)) { file.writeText(o.toString()); tmp.delete() }

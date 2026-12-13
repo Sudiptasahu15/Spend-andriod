@@ -111,7 +111,7 @@ private fun ReviewRow(t: SmsTxn, checked: Boolean, cat: String, onToggle: (Boole
         Checkbox(checked = checked, onCheckedChange = onToggle)
         Column(Modifier.weight(1f)) {
             Text(t.merchant.ifEmpty { "Unknown payee" }, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${t.date.format(whenFmt)} · ${t.mode}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            Text("${t.date.format(whenFmt)} · ${t.mode}" + if (t.late) " · SMS came late" else "", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             Box {
                 TextButton(onClick = { menu = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(Color(categoryColor(cat))))
