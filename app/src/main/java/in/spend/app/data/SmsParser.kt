@@ -2,6 +2,8 @@ package `in`.spend.app.data
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 
 /** A spend found in a bank or UPI SMS, waiting for the person to confirm it. */
@@ -22,7 +24,72 @@ data class SmsTxn(
     /** UPI/IMPS reference (UTR/RRN), the same in the bank's and the app's message for one payment. */
     val ref: String? = null,
     val sender: String = "",
-)
+    /** When the SMS reached the phone; [millis] is when the payment happened, read from the text when it says. */
+    val receivedMillis: Long = millis,
+) {
+    /** The message arrived more than a day after the payment (a delayed or re-sent alert). */
+    val late: Boolean get() = receivedMillis - millis > 24 * 3600_000L
+}
+
+/** Dates and times written inside bank messages: "2026-11-13:21:46:02", "13-11-26", "13/11/2026 21:46", "13-Nov-26", "13 Nov 2026". */
+object SmsDates {
+    private val months = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+    private const val TIME = """(?:[\sT:,]+(?:at\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]\.?m\.?)?(?![0-9]))?"""
+    private val iso = Regex("""(?<![0-9])(\d{4})-(\d{2})-(\d{2})$TIME""", RegexOption.IGNORE_CASE)
+    private val dmy = Regex("""(?<![0-9])(\d{1,2})[-/.](\d{1,2}|[A-Za-z]{3,9})[-/.](\d{4}|\d{2})(?![0-9])$TIME""", RegexOption.IGNORE_CASE)
+    private val dMonY = Regex("""(?<![0-9])(\d{1,2})(?:st|nd|rd|th)?[ -]?([A-Za-z]{3,9})[ ,'-]*(\d{4}|\d{2})(?![0-9])$TIME""", RegexOption.IGNORE_CASE)
+
+    private fun month(s: String): Int? = s.toIntOrNull() ?: months.indexOf(s.lowercase().take(3)).takeIf { it >= 0 }?.plus(1)
+
+    private fun year(s: String) = s.toInt().let { if (it < 100) 2000 + it else it }
+
+    private fun time(h: String, m: String, sec: String, ampm: String): LocalTime? {
+        if (h.isEmpty()) return null
+        var hh = h.toInt()
+        val p = ampm.lowercase().replace(".", "")
+        if (p == "pm" && hh < 12) hh += 12
+        if (p == "am" && hh == 12) hh = 0
+        return runCatching { LocalTime.of(hh, m.toInt(), sec.ifEmpty { "0" }.toInt()) }.getOrNull()
+    }
+
+    /** Every date (with time, when written next to it) found in [text], in order. */
+    fun all(text: String): List<Pair<LocalDate, LocalTime?>> {
+        val hits = mutableListOf<Triple<Int, LocalDate, LocalTime?>>()
+        iso.findAll(text).forEach { m ->
+            val g = m.groupValues
+            runCatching { LocalDate.of(g[1].toInt(), g[2].toInt(), g[3].toInt()) }.getOrNull()
+                ?.let { hits += Triple(m.range.first, it, time(g[4], g[5], g[6], g[7])) }
+        }
+        for (rx in listOf(dmy, dMonY)) rx.findAll(text).forEach { m ->
+            if (hits.any { m.range.first in it.first..(it.first + 9) }) return@forEach
+            val g = m.groupValues
+            val mo = month(g[2]) ?: return@forEach
+            runCatching { LocalDate.of(year(g[3]), mo, g[1].toInt()) }.getOrNull()
+                ?.let { hits += Triple(m.range.first, it, time(g[4], g[5], g[6], g[7])) }
+        }
+        return hits.sortedBy { it.first }.map { it.second to it.third }
+    }
+
+    /** The first date in [text] that fits [ok], with its time if written. */
+    fun first(text: String, ok: (LocalDate) -> Boolean): Pair<LocalDate, LocalTime?>? = all(text).firstOrNull { ok(it.first) }
+
+    /**
+     * When a payment happened: the date in the message if it has one (no later than when the SMS arrived,
+     * no more than 120 days before), else when the SMS arrived.
+     */
+    fun paidAt(text: String, received: Long, zone: ZoneId): Long {
+        val rec = Instant.ofEpochMilli(received).atZone(zone)
+        val hit = first(text) { d -> !d.isAfter(rec.toLocalDate()) && !d.isBefore(rec.toLocalDate().minusDays(120)) } ?: return received
+        if (hit.first == rec.toLocalDate()) {
+            // Same day: trust the written time if it isn't after arrival, else keep the arrival time.
+            val t = hit.second ?: return received
+            val ms = LocalDateTime.of(hit.first, t).atZone(zone).toInstant().toEpochMilli()
+            return if (ms <= received + 5 * 60_000) ms else received
+        }
+        val t = hit.second ?: rec.toLocalTime()
+        return LocalDateTime.of(hit.first, t).atZone(zone).toInstant().toEpochMilli()
+    }
+}
 
 object SmsParser {
     private val opt = setOf(RegexOption.IGNORE_CASE)
@@ -62,12 +129,15 @@ object SmsParser {
 
     fun isAutopay(body: String) = autopayRx.containsMatchIn(body)
 
+    /** Reads like a completed debit, not a reminder. */
+    fun isSpendLike(text: String) = (debit.containsMatchIn(text) || drDebit.containsMatchIn(text)) && !future.containsMatchIn(text) && !Regex("""\bdue\b""", opt).containsMatchIn(text)
+
     private val creditOnly = Regex("""\b(credited to your|has been credited|received from|deposited)""", opt)
     private val amountRx = Regex("""(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", opt)
     private val amountRx2 = Regex("""debited (?:by|for)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", opt)
     private val merchantRxs = listOf(
         Regex("""\b(?:to|towards)\s+(?:vpa\s+)?([A-Za-z0-9][A-Za-z0-9 .&'@_\-]{1,40}?)(?=\s+(?:on|via|ref\w*|upi|using|from|for|dated|avl|avbl|txn|\(|-)\b|[.,;:(]|\s*$)""", opt),
-        Regex("""\bat\s+([A-Za-z0-9][A-Za-z0-9 .&'_\-]{1,40}?)(?=\s+(?:on|via|ref\w*|using|from|for|dated|avl|avbl|txn)\b|[.,;:(]|\s*$)""", opt),
+        Regex("""\bat\s+([A-Za-z0-9][A-Za-z0-9 .&'_*\-]{1,40}?)(?=\s+(?:on|via|ref\w*|using|from|for|dated|avl|avbl|txn)\b|[.,;:(]|\s*$)""", opt),
         Regex("""[;,.]\s*([A-Za-z][A-Za-z0-9 .&'_\-]{1,30}?)\s+credited\b""", opt),
         Regex("""\binfo:?\s*(?:upi/)?([A-Za-z0-9 .&'@_/\-]{2,40})""", opt),
         Regex("""\bon\s+([A-Za-z][A-Za-z0-9 .&'_*\-]{1,40}?)(?=\.\s|\s+avl|\s+avbl|\.?\s*$)""", opt),
@@ -99,7 +169,8 @@ object SmsParser {
             "card" in lower -> "Card"
             else -> "Other"
         }
-        val date = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+        val paid = SmsDates.paidAt(text, millis, zone)
+        val date = Instant.ofEpochMilli(paid).atZone(zone).toLocalDate()
         val cat = when {
             selfXfer.containsMatchIn(text) -> "Self transfer"
             INVEST_RX.containsMatchIn("$merchant $text") -> "Investment"
@@ -108,7 +179,7 @@ object SmsParser {
             else -> guessCategory("$merchant $text")
         }
         val card = if (isCredit) bankOf(address!!) + (cardDigits.find(text)?.groupValues?.get(1)?.let { " ••$it" } ?: " card") else null
-        return SmsTxn("sms:$id", amt, merchant, date, millis, mode, cat, body, card = card, autopay = isAutopay(text), ref = refOf(text), sender = address!!.uppercase().split('-').filter { s -> s.count { it.isLetter() } >= 3 }.maxByOrNull { it.length } ?: address)
+        return SmsTxn("sms:$id", amt, merchant, date, paid, mode, cat, body, card = card, autopay = isAutopay(text), ref = refOf(text), sender = address!!.uppercase().split('-').filter { s -> s.count { it.isLetter() } >= 3 }.maxByOrNull { it.length } ?: address, receivedMillis = millis)
     }
 
     fun merchantOf(text: String): String {
@@ -116,6 +187,8 @@ object SmsParser {
             val m = rx.find(text) ?: continue
             var v = m.groupValues[1].trim()
             if (v.contains('@')) v = v.substringBefore('@')
+            // Payment-gateway prefixes: "RAZ*SWIGGY", "PYU*ZOMATO" -> the merchant after the star.
+            if (v.contains('*')) v = v.split('*').lastOrNull { seg -> seg.count(Char::isLetter) >= 2 } ?: v.replace("*", "")
             if (v.contains('/')) {
                 v = v.split('/').map { it.trim() }
                     .filter { seg -> seg.any(Char::isLetter) && seg.lowercase() !in setOf("upi", "dr", "cr", "p2a", "p2m", "imps", "neft") }
@@ -157,6 +230,8 @@ object SmsParser {
         if (a.amount != b.amount) return false
         if (a.ref != null && b.ref != null) return a.ref == b.ref
         if (kotlin.math.abs(a.millis - b.millis) < 15 * 60_000) return true
+        // A late or re-sent alert for a payment already seen: same day, same card or payee.
+        if ((a.late || b.late) && a.date == b.date && ((a.card != null && a.card == b.card) || (a.merchant.isNotEmpty() && a.merchant == b.merchant))) return true
         return a.date == b.date && a.sender != b.sender && (a.autopay || b.autopay)
     }
 

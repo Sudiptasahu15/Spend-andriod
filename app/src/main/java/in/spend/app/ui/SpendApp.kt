@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import `in`.spend.app.data.Bill
+import `in`.spend.app.data.BillParser
 import `in`.spend.app.data.Expense
 import `in`.spend.app.data.SmsReader
 import `in`.spend.app.data.SmsTxn
@@ -49,6 +51,7 @@ fun SpendApp(store: Store, resumeTick: Int) {
     var smsAllowed by remember { mutableStateOf(SmsReader.hasPermission(ctx)) }
     var smsIntroHidden by remember { mutableStateOf(prefs.getBoolean("smsIntroHidden", false)) }
     var found by remember { mutableStateOf<List<SmsTxn>>(emptyList()) }
+    var bills by remember { mutableStateOf<List<Bill>>(emptyList()) }
     var showReview by remember { mutableStateOf(false) }
     var openAfterScan by remember { mutableStateOf(false) }
     var scanTick by remember { mutableIntStateOf(0) }
@@ -60,7 +63,9 @@ fun SpendApp(store: Store, resumeTick: Int) {
         smsAllowed = SmsReader.hasPermission(ctx)
         val sc = if (smsAllowed) withContext(Dispatchers.IO) { SmsReader.scan(ctx, store.state.value) } else SmsReader.Scan()
         found = sc.found
-        store.applyScan(sc.skip, sc.dropExisting, sc.autopay, sc.invalid, sc.unskip)
+        bills = sc.bills
+        store.applyScan(sc.skip, sc.dropExisting, sc.autopay, sc.invalid, sc.unskip, sc.redate)
+        if (sc.redate.isNotEmpty()) snack.showSnackbar("Moved ${sc.redate.size} late SMS entr${if (sc.redate.size == 1) "y" else "ies"} to the date the payment was made")
         if (sc.invalid.isNotEmpty()) snack.showSnackbar("Removed ${sc.invalid.size} ad or advance-notice SMS that weren't real spends")
         val wasManual = openAfterScan
         openAfterScan = false
@@ -133,6 +138,15 @@ fun SpendApp(store: Store, resumeTick: Int) {
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
                 Tab.TODAY -> TodayScreen(state, onBudget = { tab = Tab.SETTINGS }, onEdit = ::edit, onDelete = ::deleteWithUndo,
+                    bills = BillParser.upcoming(bills, state.paidBills),
+                    onBillPaid = { b ->
+                        store.setBillPaid(b.smsId, true)
+                        scope.launch {
+                            snack.currentSnackbarData?.dismiss()
+                            if (snack.showSnackbar("Marked ${b.title} paid", actionLabel = "Undo", withDismissAction = true) == SnackbarResult.ActionPerformed)
+                                store.setBillPaid(b.smsId, false)
+                        }
+                    },
                     banner = {
                         SmsBanner(smsAllowed, smsIntroHidden, found.size,
                             onAllow = { askSms.launch(Manifest.permission.READ_SMS) },
