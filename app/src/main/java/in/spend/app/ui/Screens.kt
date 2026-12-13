@@ -288,7 +288,7 @@ fun TodayScreen(
                     StatTile(Icons.Rounded.Autorenew, blue(), "Auto pay", inr(auto), Modifier.weight(1f)) { list = "auto" }
                 }
             }
-            if (bills.isNotEmpty()) UpcomingBills(bills) { openBill = it }
+            UpcomingBills(bills) { openBill = it }
         }
         if (groups.isEmpty()) item {
             Spacer(Modifier.height(18.dp))
@@ -990,7 +990,11 @@ private fun dueText(b: Bill): Pair<String, Boolean> {
 
 @Composable
 private fun UpcomingBills(bills: List<Bill>, onOpen: (Bill) -> Unit) {
-    SectionLabel("Upcoming bills", inr(bills.sumOf { it.amount ?: 0.0 }), top = 18.dp)
+    SectionLabel("Upcoming bills", if (bills.isEmpty()) null else inr(bills.sumOf { it.amount ?: 0.0 }), top = 18.dp)
+    if (bills.isEmpty()) {
+        EmptyCard(Icons.AutoMirrored.Rounded.ReceiptLong, "No bills due", "Card statements, electricity bills and challans from your SMS show up here.")
+        return
+    }
     Panel(pad = 0.dp) {
         bills.forEachIndexed { i, b ->
             if (i > 0) HorizontalDivider(Modifier.padding(start = 70.dp), color = MaterialTheme.colorScheme.outlineVariant)
