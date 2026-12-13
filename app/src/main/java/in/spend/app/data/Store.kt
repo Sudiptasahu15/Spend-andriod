@@ -71,10 +71,15 @@ fun classifyPayee(payee: String, s: SpendState): String? {
     return null
 }
 
-/** Re-labels imported entries that are transfers or card bill payments, so they stop counting as spending. */
+/** Re-labels imported entries by learned payee rules, and spots transfers and card bill payments. */
 fun reclassify(s: SpendState): SpendState = s.copy(expenses = s.expenses.map { e ->
-    if (e.source == null || e.category in NOT_SPEND) e
-    else classifyPayee(e.note, s)?.let { e.copy(category = it) } ?: e
+    val learned = s.payeeRules[e.note.trim().lowercase()]
+    when {
+        e.source == null -> e
+        learned != null -> if (e.category == learned) e else e.copy(category = learned)
+        e.category in NOT_SPEND -> e
+        else -> classifyPayee(e.note, s)?.let { e.copy(category = it) } ?: e
+    }
 })
 
 /** Keeps every expense in one JSON file in the app's private storage. */
@@ -85,16 +90,22 @@ class Store private constructor(context: Context) {
     private val _state = MutableStateFlow(load())
     val state: StateFlow<SpendState> = _state.asStateFlow()
 
-    /** Marking an imported entry as a transfer or card bill teaches the app that payee for next time. */
+    /**
+     * Saves an entry. Changing its category also changes every other entry with the same payee,
+     * and remembers that payee's category for SMS found later.
+     */
     fun upsert(e: Expense) = update { s ->
+        val before = s.expenses.firstOrNull { it.id == e.id }
         val rest = s.expenses.filterNot { it.id == e.id }
         val key = e.note.trim().lowercase()
+        val recategorized = before != null && before.category != e.category && key.isNotEmpty()
         val rules = when {
-            e.source == null || key.isEmpty() -> s.payeeRules
-            e.category in NOT_SPEND -> s.payeeRules + (key to e.category)
-            else -> s.payeeRules - key
+            key.isEmpty() -> s.payeeRules
+            recategorized || e.category in NOT_SPEND -> s.payeeRules + (key to e.category)
+            else -> s.payeeRules
         }
-        var next = s.copy(expenses = rest + e, payeeRules = rules)
+        val others = if (recategorized) rest.map { if (it.note.trim().lowercase() == key) it.copy(category = e.category) else it } else rest
+        var next = s.copy(expenses = others + e, payeeRules = rules)
         val card = e.cardId
         if (card != null && e.tag.isNotBlank() && s.cardNames[card] != e.tag) {
             next = next.copy(
@@ -105,19 +116,27 @@ class Store private constructor(context: Context) {
         if (e.category in NOT_SPEND) reclassify(next) else next
     }
 
+    /** How many other entries share [e]'s payee but not [category]: what [upsert] will also change. */
+    fun samePayeeCount(e: Expense, category: String): Int {
+        val key = e.note.trim().lowercase()
+        if (key.isEmpty()) return 0
+        return _state.value.expenses.count { it.id != e.id && it.note.trim().lowercase() == key && it.category != category }
+    }
+
     /** Applies an SMS scan: skips duplicates of entries already added, removes duplicate entries, flags auto pay. */
     fun applyScan(
         skip: Set<String>, dropExisting: Set<String>, autopay: Set<String>, invalid: Set<String> = emptySet(),
-        unskip: Set<String> = emptySet(), redate: Map<String, Pair<LocalDate, Long>> = emptyMap(),
+        unskip: Set<String> = emptySet(), redate: Map<String, Pair<LocalDate, Long>> = emptyMap(), renote: Map<String, String> = emptyMap(),
     ) {
-        if (skip.isEmpty() && dropExisting.isEmpty() && autopay.isEmpty() && invalid.isEmpty() && unskip.isEmpty() && redate.isEmpty()) return
+        if (skip.isEmpty() && dropExisting.isEmpty() && autopay.isEmpty() && invalid.isEmpty() && unskip.isEmpty() && redate.isEmpty() && renote.isEmpty()) return
         update { s ->
-            s.copy(
+            reclassify(s.copy(
                 expenses = s.expenses.filter { it.source !in dropExisting && it.source !in invalid }
                     .map { if (it.source in autopay && !it.autopay) it.copy(autopay = true) else it }
-                    .map { e -> redate[e.source]?.let { (d, ms) -> e.copy(date = d, createdAt = ms) } ?: e },
+                    .map { e -> redate[e.source]?.let { (d, ms) -> e.copy(date = d, createdAt = ms) } ?: e }
+                    .map { e -> renote[e.source]?.let { n -> e.copy(note = n) } ?: e },
                 skippedSms = s.skippedSms - unskip + skip + dropExisting + invalid,
-            )
+            ))
         }
     }
 
@@ -136,13 +155,14 @@ class Store private constructor(context: Context) {
     }
 
     /** Adds the chosen SMS transactions and remembers the rest as skipped. */
-    fun importSms(add: List<Expense>, skip: Collection<String>) = update { s ->
+    fun importSms(add: List<Expense>, skip: Collection<String>, learned: Map<String, String> = emptyMap()) = update { s ->
         val known = s.expenses.mapNotNull { it.source }.toSet()
         val named = add.filter { it.source !in known }.map { x ->
             val card = x.cardId
             if (card != null && x.tag.isBlank()) x.copy(tag = s.cardNames[card] ?: card) else x
         }
-        s.copy(expenses = s.expenses + named, skippedSms = s.skippedSms + skip)
+        val rules = s.payeeRules + learned.filterKeys { it.isNotBlank() }
+        reclassify(s.copy(expenses = s.expenses + named, skippedSms = s.skippedSms + skip, payeeRules = rules))
     }
 
     /** Hides a bill from Upcoming (paid, or not really a bill); [paid] false brings it back. */

@@ -144,7 +144,7 @@ object BillParser {
             }
             val byEntry = amount != null && expenses.any { e ->
                 !e.date.isBefore(b.received) && when (b.kind) {
-                    CARD -> e.category == "Card bill" && (e.amount >= amount - 1 || (b.minDue != null && e.amount >= b.minDue - 1))
+                    CARD -> e.category == "Card bill" && (kotlin.math.abs(e.amount - amount) < 1 || (b.minDue != null && kotlin.math.abs(e.amount - b.minDue) < 1))
                     else -> kotlin.math.abs(e.amount - amount) < 1
                 }
             }

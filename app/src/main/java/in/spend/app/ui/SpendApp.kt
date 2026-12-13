@@ -64,7 +64,7 @@ fun SpendApp(store: Store, resumeTick: Int) {
         val sc = if (smsAllowed) withContext(Dispatchers.IO) { SmsReader.scan(ctx, store.state.value) } else SmsReader.Scan()
         found = sc.found
         bills = sc.bills
-        store.applyScan(sc.skip, sc.dropExisting, sc.autopay, sc.invalid, sc.unskip, sc.redate)
+        store.applyScan(sc.skip, sc.dropExisting, sc.autopay, sc.invalid, sc.unskip, sc.redate, sc.renote)
         if (sc.redate.isNotEmpty()) snack.showSnackbar("Moved ${sc.redate.size} late SMS entr${if (sc.redate.size == 1) "y" else "ies"} to the date the payment was made")
         if (sc.invalid.isNotEmpty()) snack.showSnackbar("Removed ${sc.invalid.size} ad or advance-notice SMS that weren't real spends")
         val wasManual = openAfterScan
@@ -89,8 +89,8 @@ fun SpendApp(store: Store, resumeTick: Int) {
 
     if (showReview && found.isNotEmpty()) {
         SmsReviewDialog(found,
-            onDone = { add, skip ->
-                store.importSms(add, skip); found = emptyList(); showReview = false
+            onDone = { add, skip, learned ->
+                store.importSms(add, skip, learned); found = emptyList(); showReview = false
                 scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(if (add.isEmpty()) "Skipped" else "Added ${add.size} from SMS · ${inr(add.sumOf { it.amount })}") }
             },
             onLater = { showReview = false })
@@ -98,8 +98,15 @@ fun SpendApp(store: Store, resumeTick: Int) {
     if (adding || editing != null) {
         ExpenseSheet(state, editing,
             onSave = { e, isEdit ->
+                val old = state.expenses.firstOrNull { it.id == e.id }
+                val alsoN = if (old != null && old.category != e.category) store.samePayeeCount(e, e.category) else 0
                 store.upsert(e); editing = null; adding = false
-                scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(if (isEdit) "Saved" else "Added ${inr(e.amount)} · ${e.category}") }
+                val msg = when {
+                    alsoN > 0 -> "Saved · also moved $alsoN other ${e.note.trim()} entr${if (alsoN == 1) "y" else "ies"} to ${e.category}"
+                    isEdit -> "Saved"
+                    else -> "Added ${inr(e.amount)} · ${e.category}"
+                }
+                scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(msg) }
             },
             onDismiss = { editing = null; adding = false })
     }

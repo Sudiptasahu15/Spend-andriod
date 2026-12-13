@@ -56,7 +56,7 @@ private val whenFmt = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 @Composable
 fun SmsReviewDialog(
     found: List<SmsTxn>,
-    onDone: (add: List<Expense>, skip: List<String>) -> Unit,
+    onDone: (add: List<Expense>, skip: List<String>, learned: Map<String, String>) -> Unit,
     onLater: () -> Unit,
 ) {
     val picked = remember(found) { mutableStateMapOf<String, Boolean>().apply { found.forEach { put(it.smsId, true) } } }
@@ -77,7 +77,12 @@ fun SmsReviewDialog(
                 LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     items(found, key = { it.smsId }) { t ->
                         ReviewRow(t, picked[t.smsId] == true, cats[t.smsId] ?: t.category,
-                            onToggle = { picked[t.smsId] = it }, onCat = { cats[t.smsId] = it })
+                            onToggle = { picked[t.smsId] = it },
+                            onCat = { c ->
+                                // Same payee everywhere in the list gets the same category.
+                                val key = t.merchant.trim().lowercase()
+                                found.filter { it.smsId == t.smsId || (key.isNotEmpty() && it.merchant.trim().lowercase() == key) }.forEach { cats[it.smsId] = c }
+                            })
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     }
                 }
@@ -91,7 +96,9 @@ fun SmsReviewDialog(
                                     date = it.date, mode = it.mode, createdAt = it.millis, source = it.smsId, cardId = it.card, autopay = it.autopay)
                             }
                             val skip = found.filter { picked[it.smsId] != true }.map { it.smsId } + found.flatMap { it.dupIds }
-                            onDone(add, skip)
+                            val learned = found.filter { it.merchant.isNotBlank() && cats[it.smsId] != null && cats[it.smsId] != it.category }
+                                .associate { it.merchant.trim().lowercase() to cats[it.smsId]!! }
+                            onDone(add, skip, learned)
                         },
                         shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).height(52.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
