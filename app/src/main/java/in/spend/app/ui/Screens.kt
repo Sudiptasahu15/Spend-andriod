@@ -26,7 +26,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.LocalPolice
-import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
@@ -965,7 +965,7 @@ private fun billIcon(kind: String): ImageVector = when (kind) {
     BillParser.CARD -> Icons.Rounded.CreditCard
     BillParser.POWER -> Icons.Rounded.ElectricBolt
     BillParser.CHALLAN -> Icons.Rounded.LocalPolice
-    else -> Icons.Rounded.ReceiptLong
+    else -> Icons.AutoMirrored.Rounded.ReceiptLong
 }
 
 @Composable

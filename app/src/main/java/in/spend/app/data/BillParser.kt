@@ -45,7 +45,7 @@ object BillParser {
     private val anyAmt = Regex(amt, opt)
     private val dueAt = Regex("""due (?:date|on|by)|pay (?:by|before|on or before)|last date|payable by|before""", opt)
     private val cardDigits = Regex("""(?:card|\bcc\b)[^0-9]{0,30}?(?:x+|\*+|ending (?:with |in )?|no\.? ?|#)\s*(\d{4})\b""", opt)
-    private val vehicle = Regex("""\b([A-Z]{2}[ -]?\d{1,2}[ -]?[A-Z]{0,3}[ -]?\d{4})\b""")
+    private val vehicle = Regex("""\b([A-Z]{2}[ -]?\d{1,2}[ -]?[A-Z]{0,2}[ -]?[A-Z]{0,3}[ -]?\d{4})\b""")
     private val challanNo = Regex("""challan (?:no\.?|number|#)\s*[:.-]?\s*([A-Z0-9]{8,24})""", opt)
     private val consumerNo = Regex("""(?:consumer|ca|account|a/c|k)\s*(?:no\.?|number|id)?\s*[:.-]?\s*([0-9]{6,15})""", opt)
     private val providers = listOf(
