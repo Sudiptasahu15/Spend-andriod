@@ -502,6 +502,8 @@ fun MonthScreen(state: SpendState, onEdit: (Expense) -> Unit, onDelete: (Expense
     val groups = mon.newestFirst().groupBy { it.date }.toList()
     var cardSheet by remember { mutableStateOf<String?>(null) } // "" = all cards
     var autoSheet by remember { mutableStateOf(false) }
+    var catSheet by remember { mutableStateOf<String?>(null) }
+    catSheet?.let { c -> CategorySheet(mon.spends(), c, onDismiss = { catSheet = null }, onEdit = onEdit, onDelete = onDelete) }
     cardSheet?.let { f -> CreditCardSheet(mon, f.ifEmpty { null }, onDismiss = { cardSheet = null }, onEdit = onEdit, onDelete = onDelete) }
     if (autoSheet) EntryListSheet("Auto pay", Icons.Rounded.Autorenew, blue(), mon.filter { it.autopay }, null, onDismiss = { autoSheet = false }, onEdit = onEdit, onDelete = onDelete)
 
@@ -541,8 +543,9 @@ fun MonthScreen(state: SpendState, onEdit: (Expense) -> Unit, onDelete: (Expense
                     val max = bc.first().value
                     bc.forEachIndexed { i, (c, v) ->
                         if (i > 0) Spacer(Modifier.height(12.dp))
-                        CategoryRow(c, v, tot, max, pc[c] ?: 0.0)
+                        CategoryRow(c, v, tot, max, pc[c] ?: 0.0) { catSheet = c }
                     }
+                    Text("Tap a category to see its spends  ›", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
                 }
             }
 
@@ -629,8 +632,8 @@ private fun DayChart(mon: List<Expense>, ym: YearMonth, upto: Int) {
 }
 
 @Composable
-private fun CategoryRow(c: String, v: Double, tot: Double, max: Double, prev: Double) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+private fun CategoryRow(c: String, v: Double, tot: Double, max: Double, prev: Double, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         CategoryTile(c, 38.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -651,6 +654,7 @@ private fun CategoryRow(c: String, v: Double, tot: Double, max: Double, prev: Do
                 } else Text("New this month", color = Muted, style = MaterialTheme.typography.labelMedium)
             }
         }
+        Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
     }
 }
 
@@ -912,12 +916,24 @@ private fun CreditCardSheet(entries: List<Expense>, card: String?, onDismiss: ()
     )
 }
 
+/** Every spend in the given entries for one category, with chips to switch category. */
+@Composable
+private fun CategorySheet(entries: List<Expense>, category: String, onDismiss: () -> Unit, onEdit: (Expense) -> Unit, onDelete: (Expense) -> Unit) {
+    EntryListSheet(
+        "All categories", Icons.Rounded.Savings, MaterialTheme.colorScheme.primary,
+        entries, filterBy = { it.category }, initial = category,
+        keyStyle = { k -> categoryIcon(k) to Color(categoryColor(k)) },
+        onDismiss = onDismiss, onEdit = onEdit, onDelete = onDelete,
+    )
+}
+
 /** A bottom sheet listing entries (newest first, by day), with optional filter chips and a running total. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun EntryListSheet(
     title: String, icon: ImageVector, tint: Color, entries: List<Expense>,
     filterBy: ((Expense) -> String)?, initial: String? = null,
+    keyStyle: (@Composable (String) -> Pair<ImageVector, Color>)? = null,
     onDismiss: () -> Unit, onEdit: (Expense) -> Unit, onDelete: (Expense) -> Unit,
 ) {
     var filter by remember { mutableStateOf(initial) }
@@ -929,10 +945,11 @@ private fun EntryListSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconTile(icon, tint, 44.dp)
+                val (hIcon, hTint) = filter?.let { k -> keyStyle?.invoke(k) } ?: (icon to tint)
+                IconTile(hIcon, hTint, 44.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge)
+                    Text(if (keyStyle != null) filter ?: title else title, style = MaterialTheme.typography.titleLarge)
                     val ym = shown.firstOrNull()?.let { YearMonth.from(it.date) } ?: YearMonth.now()
                     Text("${shown.size} in ${monthName(ym)}", color = Muted, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -943,8 +960,9 @@ private fun EntryListSheet(
                 if (totals.size > 1) FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All · ${inr(entries.total())}") }, shape = RoundedCornerShape(12.dp))
                     totals.forEach { (k, v) ->
+                        val (kIcon, kTint) = keyStyle?.invoke(k) ?: (icon to tint)
                         FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text("$k · ${inr(v)}") }, shape = RoundedCornerShape(12.dp),
-                            leadingIcon = { Icon(icon, null, Modifier.size(16.dp), tint = tint) })
+                            leadingIcon = { Icon(kIcon, null, Modifier.size(16.dp), tint = kTint) })
                     }
                 }
             }
