@@ -270,6 +270,11 @@ fun TodayScreen(
         "credit" -> CreditCardSheet(mon, null, onDismiss = { list = null }, onEdit = onEdit, onDelete = onDelete)
         "auto" -> EntryListSheet("Auto pay", Icons.Rounded.Autorenew, blue(), mon.filter { it.autopay }, null, onDismiss = { list = null }, onEdit = onEdit, onDelete = onDelete)
     }
+    var catSheet by remember { mutableStateOf<String?>(null) } // "" = all categories
+    catSheet?.let { c -> CategorySheet(mon.spends(), c.ifEmpty { null }, onDismiss = { catSheet = null }, onEdit = onEdit, onDelete = onDelete) }
+    val monTot = mon.total()
+    val bc = mon.byCategory().entries.sortedByDescending { it.value }
+    val pc = state.expenses.inMonth(ym.minusMonths(1), minOf(today.dayOfMonth, ym.minusMonths(1).lengthOfMonth())).byCategory()
 
     LazyColumn(contentPadding = pagePad) {
         item {
@@ -289,6 +294,21 @@ fun TodayScreen(
                 }
             }
             UpcomingBills(bills) { openBill = it }
+            if (bc.isNotEmpty()) {
+                SectionLabel("This month by category")
+                Panel {
+                    val max = bc.first().value
+                    bc.take(4).forEachIndexed { i, (c, v) ->
+                        if (i > 0) Spacer(Modifier.height(12.dp))
+                        CategoryRow(c, v, monTot, max, pc[c] ?: 0.0) { catSheet = c }
+                    }
+                    Text(
+                        if (bc.size > 4) "See all ${bc.size} categories  ›" else "See all spends by category  ›",
+                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(top = 12.dp).clip(RoundedCornerShape(8.dp)).clickable { catSheet = "" }.padding(vertical = 4.dp),
+                    )
+                }
+            }
         }
         if (groups.isEmpty()) item {
             Spacer(Modifier.height(18.dp))
@@ -918,7 +938,7 @@ private fun CreditCardSheet(entries: List<Expense>, card: String?, onDismiss: ()
 
 /** Every spend in the given entries for one category, with chips to switch category. */
 @Composable
-private fun CategorySheet(entries: List<Expense>, category: String, onDismiss: () -> Unit, onEdit: (Expense) -> Unit, onDelete: (Expense) -> Unit) {
+private fun CategorySheet(entries: List<Expense>, category: String?, onDismiss: () -> Unit, onEdit: (Expense) -> Unit, onDelete: (Expense) -> Unit) {
     EntryListSheet(
         "All categories", Icons.Rounded.Savings, MaterialTheme.colorScheme.primary,
         entries, filterBy = { it.category }, initial = category,
