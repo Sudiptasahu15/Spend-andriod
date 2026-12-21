@@ -1,5 +1,22 @@
 package `in`.spend.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import `in`.spend.app.data.AiScope
+import `in`.spend.app.data.AiSettings
+import `in`.spend.app.data.askAi
+import kotlinx.coroutines.launch
 import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -294,6 +311,7 @@ fun TodayScreen(
                 }
             }
             UpcomingBills(bills) { openBill = it }
+            AiCoachCard(state, AiScope.DAY)
             if (bc.isNotEmpty()) {
                 SectionLabel("This month by category")
                 Panel {
@@ -554,6 +572,7 @@ fun MonthScreen(state: SpendState, onEdit: (Expense) -> Unit, onDelete: (Expense
                 Spacer(Modifier.height(16.dp))
                 DayChart(mon, ym, upto)
             }
+            if (isCurrent) AiCoachCard(state, AiScope.MONTH)
 
             val bc = mon.byCategory().entries.sortedByDescending { it.value }
             val pc = prevSame.byCategory()
@@ -678,13 +697,74 @@ private fun CategoryRow(c: String, v: Double, tot: Double, max: Double, prev: Do
     }
 }
 
+/* ============================== AI coach ============================== */
+
+/** Card that asks OpenAI to analyse today's or this month's spending and shows the suggestions. */
+@Composable
+fun AiCoachCard(state: SpendState, scope: AiScope, top: Dp = 18.dp) {
+    val ctx = LocalContext.current
+    val co = rememberCoroutineScope()
+    var result by rememberSaveable(scope.name) { mutableStateOf<String?>(null) }
+    var error by rememberSaveable(scope.name + "e") { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val label = if (scope == AiScope.DAY) "today" else "this month"
+    Spacer(Modifier.height(top))
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconTile(Icons.Rounded.AutoAwesome, purple(), 38.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("AI coach · ${label.replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.titleSmall)
+                Text(if (scope == AiScope.DAY) "How did today go, and what to change tomorrow" else "Where your money went and how to save more",
+                    color = Muted, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        result?.let { Spacer(Modifier.height(12.dp)); AiText(it) }
+        error?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp)) }
+        Button(
+            enabled = !busy,
+            onClick = {
+                busy = true; error = null
+                co.launch {
+                    runCatching { askAi(ctx, state, scope) }
+                        .onSuccess { result = it }
+                        .onFailure { error = it.message ?: "Something went wrong." }
+                    busy = false
+                }
+            },
+            shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp),
+        ) {
+            if (busy) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(10.dp)); Text("Analysing…") }
+            else Text(if (result == null) "Analyse $label" else "Analyse again")
+        }
+    }
+}
+
+/** Shows the model's reply, turning **bold** into bold and "- " into bullets. */
+@Composable
+private fun AiText(md: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        md.lines().map { it.trimEnd() }.filter { it.isNotBlank() }.forEach { raw ->
+            val bullet = raw.trimStart().let { it.startsWith("- ") || it.startsWith("* ") || it.startsWith("• ") }
+            val line = if (bullet) raw.trimStart().drop(2) else raw.trimStart().removePrefix("#").removePrefix("#").removePrefix("#").trimStart()
+            val text = buildAnnotatedString {
+                if (bullet) append("•  ")
+                line.split("**").forEachIndexed { i, part -> if (i % 2 == 1) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(part) } else append(part) }
+            }
+            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = if (bullet) Modifier.padding(start = 6.dp) else Modifier)
+        }
+    }
+}
+
 /* ============================== Tips ============================== */
 
 @Composable
 fun TipsScreen(state: SpendState) {
     val tips = remember(state) { buildTips(state.expenses, state.budget) }
     LazyColumn(contentPadding = pagePad, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { ScreenTitle("Insights", "Simple rules on your own spending, worked out on this phone.") }
+        item { ScreenTitle("Insights", "AI coach plus simple rules on your own spending.") }
+        item { AiCoachCard(state, AiScope.DAY, top = 0.dp) }
+        item { AiCoachCard(state, AiScope.MONTH, top = 0.dp) }
         items(tips) { t ->
             val (icon, tint) = when (t.tone) {
                 Tone.WARN -> Icons.Rounded.Warning to Bad
@@ -715,6 +795,33 @@ fun SettingsScreen(state: SpendState, store: Store, smsAllowed: Boolean, smsFoun
     var saved by remember { mutableStateOf<String?>(null) }
     var owner by rememberSaveable { mutableStateOf(state.ownerName) }
     var ownerSaved by remember { mutableStateOf<String?>(null) }
+    var aiKey by remember { mutableStateOf(AiSettings.key(ctx)) }
+    var aiModel by remember { mutableStateOf(AiSettings.model(ctx)) }
+    var aiSaved by remember { mutableStateOf<String?>(null) }
+    var backupMsg by remember { mutableStateOf<String?>(null) }
+    var pendingRestore by remember { mutableStateOf<String?>(null) }
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) backupMsg = runCatching {
+            ctx.contentResolver.openOutputStream(uri)!!.use { it.write(store.exportJson().toByteArray()) }
+            "Backup saved with ${state.expenses.size} entries and all your labels."
+        }.getOrElse { "Couldn't save the backup." }
+    }
+    val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+            .onSuccess { pendingRestore = it }.onFailure { backupMsg = "Couldn't read that file." }
+    }
+    pendingRestore?.let { txt ->
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("Restore backup?") },
+            text = { Text("This replaces everything in the app now (${state.expenses.size} entries) with the backup.") },
+            confirmButton = { TextButton(onClick = {
+                val n = store.restore(txt); pendingRestore = null
+                backupMsg = if (n == null) "That isn't a SmartSpend backup file." else "Restored $n entries with your labels."
+            }) { Text("Restore") } },
+            dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text("Cancel") } },
+        )
+    }
 
     LazyColumn(contentPadding = pagePad, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { ScreenTitle("Settings") }
@@ -766,6 +873,33 @@ fun SettingsScreen(state: SpendState, store: Store, smsAllowed: Boolean, smsFoun
             }
         }
         item {
+            SettingCard(Icons.Rounded.Backup, "Backup & restore", "Saves every entry, category label, card name and payee rule to a file. Back up before reinstalling, then restore.") {
+                Button(onClick = { saveBackup.launch("SmartSpend-backup-${LocalDate.now()}.json") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(50.dp)) { Text("Save backup file") }
+                OutlinedButton(onClick = { openBackup.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*")) }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(50.dp)) {
+                    Icon(Icons.Rounded.Restore, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Restore from backup")
+                }
+                backupMsg?.let { Text(it, color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp)) }
+            }
+        }
+        item {
+            SettingCard(Icons.Rounded.AutoAwesome, "AI coach (OpenAI)", "Your key stays on this phone. Only spending totals, categories and payee names are sent when you tap Analyse, never your SMS.") {
+                OutlinedTextField(
+                    value = aiKey, onValueChange = { aiKey = it.trim(); aiSaved = null }, label = { Text("OpenAI API key") },
+                    placeholder = { Text("sk-…") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = aiModel, onValueChange = { aiModel = it.trim(); aiSaved = null }, label = { Text("Model") },
+                    singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                OutlinedButton(
+                    onClick = { AiSettings.save(ctx, aiKey, aiModel); aiSaved = if (aiKey.isBlank()) "Key removed." else "Saved. Try Analyse on the Today or Month screen." },
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(50.dp),
+                ) { Text("Save AI settings") }
+                aiSaved?.let { Text(it, color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp)) }
+            }
+        }
+        item {
             SettingCard(Icons.Rounded.Download, "Export", "Share all ${state.expenses.size} entries as CSV for Excel or Google Sheets.") {
                 OutlinedButton(
                     onClick = {
@@ -781,7 +915,7 @@ fun SettingsScreen(state: SpendState, store: Store, smsAllowed: Boolean, smsFoun
             }
         }
         item {
-            SettingCard(Icons.Rounded.Lock, "Privacy", "Everything stays on this phone. The app has no internet access, so SMS never leave the device. Uninstalling deletes your data, so export first if you want a copy.") {}
+            SettingCard(Icons.Rounded.Lock, "Privacy", "Everything stays on this phone. The app only goes online when you tap Analyse, and then sends spending totals, not SMS. Uninstalling deletes your data, so save a backup first.") {}
         }
     }
 }

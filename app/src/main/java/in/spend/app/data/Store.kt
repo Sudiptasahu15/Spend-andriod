@@ -177,8 +177,25 @@ class Store private constructor(context: Context) {
     }
 
     private fun load(): SpendState = try {
-        if (!file.exists()) SpendState() else {
-            val o = JSONObject(file.readText())
+        if (!file.exists()) SpendState() else parse(file.readText())
+    } catch (e: Exception) {
+        SpendState()
+    }
+
+    /** All data (entries, labels, payee rules, card names, budget) as one JSON backup. */
+    fun exportJson(): String = toJson(_state.value).toString()
+
+    /** Replaces everything with a backup made by [exportJson]. Returns how many entries were restored, or null if the file isn't a SmartSpend backup. */
+    fun restore(text: String): Int? {
+        val s = runCatching { JSONObject(text).also { require(it.has("expenses")) }; parse(text) }.getOrNull() ?: return null
+        update { s }
+        return s.expenses.size
+    }
+
+    private fun parse(text: String): SpendState {
+        val o0 = text
+        return run {
+            val o = JSONObject(o0)
             val arr = o.optJSONArray("expenses") ?: JSONArray()
             val list = (0 until arr.length()).mapNotNull { i ->
                 val x = arr.getJSONObject(i)
@@ -207,11 +224,9 @@ class Store private constructor(context: Context) {
             reclassify(SpendState(list, o.optLong("budget", 0), (0 until sk.length()).map { sk.getString(it) }.toSet(), o.optString("ownerName", ""), rules, cards,
                 (0 until pb.length()).map { pb.getString(it) }.toSet()))
         }
-    } catch (e: Exception) {
-        SpendState()
     }
 
-    private fun save(s: SpendState) {
+    private fun toJson(s: SpendState): JSONObject {
         val arr = JSONArray()
         s.expenses.forEach {
             arr.put(JSONObject().apply {
@@ -228,6 +243,11 @@ class Store private constructor(context: Context) {
             .put("skippedSms", JSONArray(s.skippedSms.toList()))
             .put("ownerName", s.ownerName).put("payeeRules", JSONObject(s.payeeRules)).put("cardNames", JSONObject(s.cardNames))
             .put("paidBills", JSONArray(s.paidBills.toList()))
+        return o
+    }
+
+    private fun save(s: SpendState) {
+        val o = toJson(s)
         val tmp = File(file.parentFile, "spend.json.tmp")
         tmp.writeText(o.toString())
         if (!tmp.renameTo(file)) { file.writeText(o.toString()); tmp.delete() }
